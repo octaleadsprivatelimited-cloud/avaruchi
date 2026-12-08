@@ -20,7 +20,7 @@ export const productInformation = [
 
 export const aavaruchiFaq = [
   ["Where are you located?", "We are located in Hyderabad, Telangana, India."],
-  ["How long does delivery take once an order is placed?", "We generally take around 3 days to dispatch your order by courier. Delivery typically takes 4–5 days from placing the order, depending on courier availability, your location, and product freshness. Delivery is free across India."],
+  ["How long does delivery take once an order is placed?", "We generally take around 3 days to dispatch your order by courier. Delivery typically takes 4–5 days from placing the order, depending on courier availability, your location, and product freshness."],
   ["Where do you ship from?", "All our products are shipped from Hyderabad, Telangana."],
   ["What pack sizes are available?", "Select the available pack size shown on each product page. Sizes vary by product. The price and availability are shown beside each pack option."],
   ["Where are the pickles made?", "Our pickles are lovingly prepared in Hyderabad using traditional homemade methods. Every batch is handcrafted in a home kitchen with the support of family members — never in factories or mass-production units."],

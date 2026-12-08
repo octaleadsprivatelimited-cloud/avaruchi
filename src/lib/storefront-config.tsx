@@ -13,6 +13,7 @@ export type StorefrontConfig = {
   whatsappUrl: string;
   freeShippingThreshold: number; announcement: string; footerTagline: string;
   manualDeliveryEnabled: boolean; deliveryCharge: number; deliveryMinDays: number; deliveryMaxDays: number; deliveryEstimateBasis: "ORDER" | "DISPATCH"; settingsLoaded?: boolean;
+  weightBasedDelivery: { threshold: number; chargePerKg: number } | null;
   codEnabled: boolean; onlinePaymentDiscountEnabled: boolean; onlinePaymentDiscountType: "PERCENTAGE" | "FIXED_AMOUNT"; onlinePaymentDiscountValue: number;
   seoTitle: string; seoDescription: string; primaryDomain: string;
 };
@@ -23,6 +24,7 @@ export const defaultStorefrontConfig: StorefrontConfig = {
   analyticsPromptEnabled: false, primaryColor: "#173f2b", accentColor: "#dc6b32", backgroundColor: "#fbf7ec",
   currency: "INR", locale: "en-IN", supportEmail: BRAND.email, supportPhone: "", whatsappUrl: "",
   freeShippingThreshold: 0, manualDeliveryEnabled: false, deliveryCharge: 0, deliveryMinDays: 4, deliveryMaxDays: 5, deliveryEstimateBasis: "ORDER", announcement: "",
+  weightBasedDelivery: null,
   codEnabled: true, onlinePaymentDiscountEnabled: false, onlinePaymentDiscountType: "PERCENTAGE", onlinePaymentDiscountValue: 0,
   footerTagline: "Amma’s Andhra taste, delivered to your door.",
   seoTitle: "Aavaruchi | Homemade Pickles, Powders & Fryums",

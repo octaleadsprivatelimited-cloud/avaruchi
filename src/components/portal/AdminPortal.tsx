@@ -387,22 +387,68 @@ function WhiteLabelSettings() {
   }
   if (!loaded) return <div className="module-empty"><AlertTriangle /><h3>Settings could not be loaded</h3><p>{error}</p><button className="primary" onClick={() => setLoadAttempt(value => value + 1)}>Try again</button></div>;
 
+  const deliveryTier = form.weightBasedDelivery;
+  const activeTier = form.manualDeliveryEnabled ? deliveryTier : null;
+  const validFlatCharge = form.deliveryCharge >= 0 && form.deliveryCharge <= 100000;
+  const validDeliveryTier = !deliveryTier || (
+    deliveryTier.threshold >= 0.01 && deliveryTier.threshold <= 100000000 &&
+    deliveryTier.chargePerKg >= 0.01 && deliveryTier.chargePerKg <= 100000
+  );
+  const invalidDelivery = !validFlatCharge || !validDeliveryTier || form.deliveryMaxDays < form.deliveryMinDays;
+
   return (
     <>
       <section className="panel form-panel" id="delivery-rules">
         <div className="panel-head"><div><h2>Checkout &amp; delivery</h2><p>One delivery policy for product pages, bag and checkout</p></div></div>
-        <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.manualDeliveryEnabled} onChange={event => updateForm({ manualDeliveryEnabled: event.target.checked })} /><span><b>Use fixed delivery charges</b><small>Arrange dispatch yourself. Checkout also needs at least one available payment method.</small></span></label>
+        <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.manualDeliveryEnabled} onChange={event => updateForm({ manualDeliveryEnabled: event.target.checked })} /><span><b>Set delivery charges manually</b><small>Arrange dispatch yourself. Checkout also needs at least one available payment method.</small></span></label>
+        <label className="website-setting-switch">
+          <input
+            type="checkbox" role="switch" checked={Boolean(deliveryTier)} disabled={!form.manualDeliveryEnabled}
+            onChange={event => updateForm({ weightBasedDelivery: event.target.checked ? { threshold: 1000, chargePerKg: 49 } : null })}
+          />
+          <span><b>Charge by weight from a minimum subtotal</b><small>Apply the flat charge to orders below the minimum.</small></span>
+        </label>
         <div className="form-row">
-          <label>Delivery charge (₹)<input type="number" min="0" max="100000" step="0.01" value={form.deliveryCharge} onChange={event => updateForm({ deliveryCharge: Number(event.target.value) })} /></label>
-          <label>Free delivery from (₹)<input type="number" min="0" max="100000000" step="0.01" value={form.freeShippingThreshold} onChange={event => updateForm({ freeShippingThreshold: Number(event.target.value) })} /></label>
+          <label>
+            {activeTier ? "Flat delivery charge (₹)" : "Delivery charge (₹)"}
+            <input
+              type="number" min="0" max="100000" step="0.01" inputMode="decimal" value={form.deliveryCharge}
+              onChange={event => updateForm({ deliveryCharge: Number(event.target.value) })}
+            />
+          </label>
+          {activeTier ? (
+            <label>
+              Charge by weight from (₹)
+              <input
+                type="number" min="0.01" max="100000000" step="0.01" inputMode="decimal" value={activeTier.threshold}
+                onChange={event => updateForm({ weightBasedDelivery: { ...activeTier, threshold: Number(event.target.value) } })}
+              />
+            </label>
+          ) : (
+            <label>Free delivery from (₹)<input type="number" min="0" max="100000000" step="0.01" inputMode="decimal" value={form.freeShippingThreshold} onChange={event => updateForm({ freeShippingThreshold: Number(event.target.value) })} /></label>
+          )}
         </div>
+        {activeTier && (
+          <label>
+            Delivery charge per kg (₹)
+            <input
+              type="number" min="0.01" max="100000" step="0.01" inputMode="decimal" value={activeTier.chargePerKg}
+              onChange={event => updateForm({ weightBasedDelivery: { ...activeTier, chargePerKg: Number(event.target.value) } })}
+            />
+          </label>
+        )}
         <div className="form-row">
           <label>Earliest delivery (days)<input type="number" min="1" max="60" value={form.deliveryMinDays} onChange={event => updateForm({ deliveryMinDays: Number(event.target.value) })} /></label>
           <label>Latest delivery (days)<input type="number" min="1" max="60" value={form.deliveryMaxDays} onChange={event => updateForm({ deliveryMaxDays: Number(event.target.value) })} /></label>
         </div>
         <label>Delivery estimate basis<select value={form.deliveryEstimateBasis} onChange={event => updateForm({ deliveryEstimateBasis: event.target.value as StorefrontConfig["deliveryEstimateBasis"] })}><option value="DISPATCH">Business days after dispatch</option><option value="ORDER">Calendar days from order placement</option></select></label>
-        <p className="delivery-rules-help">The free-delivery threshold applies to the item subtotal before GST. Set the threshold or delivery charge to 0 for free delivery on every order. Saving replaces the active policy; already placed orders keep their confirmed charges.</p>
-        <button className="primary" type="button" disabled={saving || !Number.isFinite(form.deliveryCharge) || form.deliveryMaxDays < form.deliveryMinDays} onClick={() => void save("Delivery pricing and checkout availability updated")}><Save />{saving ? "Saving…" : "Save delivery settings"}</button>
+        <p className="delivery-rules-help">
+          {activeTier
+            ? "The minimum uses the item subtotal before GST and discounts. The rate is applied proportionally to the total weight."
+            : "The free-delivery threshold uses the item subtotal before GST and discounts. Set it to 0 to offer free delivery on every order."}
+          {" "}Orders already placed keep their confirmed delivery charges.
+        </p>
+        <button className="primary" type="button" disabled={saving || invalidDelivery} onClick={() => void save("Delivery pricing and checkout availability updated")}><Save />{saving ? "Saving…" : "Save delivery settings"}</button>
       </section>
       <section className="panel form-panel" id="payment-rules">
         <div className="panel-head"><div><h2>Payments &amp; online offers</h2><p>Choose payment methods and optionally reward customers who pay online</p></div></div>

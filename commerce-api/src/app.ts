@@ -2366,6 +2366,7 @@ export async function createApp(overrides?: {
       origin: shippingProvider.origin,
       destination: input.postalCode,
       weightGrams: weight,
+      subtotal,
       cod: input.paymentProvider.toLowerCase() === "cod",
     });
     if (!providerRates.length)

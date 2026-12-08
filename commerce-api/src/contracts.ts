@@ -23,6 +23,8 @@ export interface ShippingProvider {
     origin: string;
     destination: string;
     weightGrams: number;
+    /** Pre-GST item subtotal before coupon and online-payment discounts. */
+    subtotal?: number;
     cod: boolean;
   }): Promise<
     Array<{ service: string; label: string; amount: Money; etaDays: number; etaBasis?: "ORDER" | "DISPATCH"; etaMinDays?: number }>

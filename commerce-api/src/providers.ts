@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { Money, PaymentProvider, ShippingProvider } from "./contracts.js";
 import { AppError } from "./errors.js";
 import {classifyGatewayFailure,classifyTransportFailure,type GatewayStatus} from "./payment-lifecycle.js";
-import type { DeliveryPolicy } from "./delivery-policy.js";
+import { manualDeliveryCharge, usesWeightBasedDelivery, type DeliveryPolicy } from "./delivery-policy.js";
 
 type FetchLike = typeof fetch;
 async function providerJson(response: Response) {
@@ -79,9 +79,12 @@ export class DevelopmentPaymentProvider implements PaymentProvider {
 }
 export class ManualShippingProvider implements ShippingProvider {
   constructor(private policy: DeliveryPolicy) {}
-  async rates(input: { destination: string }) {
+  async rates(input: { destination: string; weightGrams?: number; subtotal?: number }) {
     if (!/^[1-9]\d{5}$/.test(input.destination)) throw new AppError(422, "INVALID_PIN_CODE", "Enter a valid Indian PIN code");
-    return [{ service: "MANUAL", label: "Standard delivery", amount: { amount: this.policy.deliveryCharge, currency: "INR" }, etaDays: this.policy.deliveryMaxDays, etaMinDays: this.policy.deliveryMinDays, etaBasis: this.policy.deliveryEstimateBasis || "DISPATCH" }];
+    if (usesWeightBasedDelivery(this.policy) && (!Number.isFinite(input.subtotal) || input.subtotal! < 0 || !Number.isSafeInteger(input.weightGrams) || input.weightGrams! < 1))
+      throw new AppError(422, "DELIVERY_QUOTE_INPUT_INVALID", "A valid item subtotal and product weight are required to calculate delivery");
+    const amount = manualDeliveryCharge(this.policy, input.subtotal ?? 0, input.weightGrams ?? 0);
+    return [{ service: "MANUAL", label: "Standard delivery", amount: { amount, currency: "INR" }, etaDays: this.policy.deliveryMaxDays, etaMinDays: this.policy.deliveryMinDays, etaBasis: this.policy.deliveryEstimateBasis || "DISPATCH" }];
   }
   async createShipment(): Promise<never> {
     throw new AppError(422, "MANUAL_SHIPMENT_DETAILS_REQUIRED", "Enter the courier details in Orders to record a manual dispatch");

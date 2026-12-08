@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { StorePage } from "./StoreHeader";
 import { useStorefrontConfig } from "@/lib/storefront-config";
 import { openAnalyticsPreferences } from "@/lib/analytics";
-import { deliveryAnnouncement, deliveryEstimate } from "@/lib/delivery-policy";
+import { deliveryAnnouncement, deliveryEstimate, usesWeightBasedDelivery } from "@/lib/delivery-policy";
 import { BRAND } from "@/lib/brand";
 
 export type InformationPageKind = "privacy" | "terms" | "shipping" | "contact";
@@ -48,7 +48,13 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
       title: "Shipping, cancellation & refunds",
       sections: [
         ["Shipping policy", "At Aavaruchi, we believe homemade food should reach you with the same freshness, care, and love with which it is prepared. Every order is carefully packed to preserve its authentic taste and quality before it reaches your home."],
-        ["Free delivery across India", <>{deliveryAnnouncement(store)} across India. All products are shipped from Hyderabad, Telangana. We generally take around 3 days to dispatch an order. Delivery typically takes {deliveryEstimate(store)}{store.deliveryEstimateBasis !== "ORDER" ? " after dispatch" : ""}. Timelines may vary with courier availability, destination and product freshness. Available services and the final total are shown before you place your order.</>],
+        ["Shipping & Delivery Charges", <>
+          We deliver across India.{" "}
+          {store.settingsLoaded !== false && <>{deliveryAnnouncement(store)}.{" "}</>}
+          {usesWeightBasedDelivery(store) && "The item subtotal is calculated before GST and discounts. "}
+          Your delivery charge is shown at checkout before you place your order.
+        </>],
+        ["Dispatch and delivery times", <>All products are shipped from Hyderabad, Telangana. We generally take around 3 days to dispatch an order. Delivery typically takes {deliveryEstimate(store)}{store.deliveryEstimateBasis !== "ORDER" ? " after dispatch" : ""}. Timelines may vary with courier availability, destination and product freshness.</>],
         ["International delivery", <>Customers pay the courier charges for international orders. Email {supportLink} before ordering to confirm delivery to your destination and get a courier quote.</>],
         ["Packed with care", "Each package that leaves our kitchen carries not just pickles and podis, but a piece of tradition, warmth, and the comforting flavours of home. We are based in Hyderabad, Telangana, India."],
         ["Cancellation, refund & exchange policy", "Every product is freshly prepared in small batches with great care, using authentic homemade methods and quality ingredients. Because these are food products, we do not offer cancellations, change-of-mind refunds or exchanges once an order has been confirmed and processed. Please review the products, pack sizes, quantities and delivery address carefully before confirming your purchase."],
@@ -71,7 +77,7 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
   } as const satisfies Record<InformationPageKind, PolicyPage>;
   const page = pages[kind];
   const lastUpdated = kind === "shipping"
-    ? { date: "2026-11-23", label: "23 November 2026" }
+    ? { date: "2026-12-08", label: "8 December 2026" }
     : { date: "2026-10-16", label: "16 October 2026" };
   return (
     <StorePage>

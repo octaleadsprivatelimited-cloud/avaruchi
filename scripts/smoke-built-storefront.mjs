@@ -84,6 +84,15 @@ try {
   assert.ok(updatedShop.body.includes('₹89 delivery') && updatedShop.body.includes('₹799'), 'fresh SSR must read the replacement policy');
   assert.ok(!updatedShop.body.includes('₹62 delivery') && !updatedShop.body.includes('₹999'), 'old shipping prices must not remain in rendered markup');
   assert.ok(updatedShop.body.includes('Customers pay the courier charges for international orders.'), 'explain international courier charges');
+  storefrontSettings = { ...storefrontSettings, deliveryCharge: 99, weightBasedDelivery: { threshold: 1000, chargePerKg: 49 } };
+  const tieredShipping = await request('/shipping-returns');
+  const shippingCopy = tieredShipping.body.match(/<main\b[^>]*>[\s\S]*?<\/main>/)?.[0].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ') || '';
+  assert.match(shippingCopy, /Shipping &amp; Delivery Charges/, 'render the India delivery pricing section');
+  assert.match(shippingCopy, /₹99(?:\.00)?\b/, 'show the flat delivery charge');
+  assert.match(shippingCopy, /₹1,000(?:\.00)?\b/, 'show where weight pricing starts');
+  assert.match(shippingCopy, /₹49(?:\.00)?\s+per kg/, 'show the rate per kilogram');
+  assert.doesNotMatch(shippingCopy, /Free delivery across India/, 'omit the legacy free delivery offer from the tiered policy');
+  assert.doesNotMatch((await request('/')).body, /₹99 delivery|₹49(?:\.00)?\s+per kg/, 'omit the delivery rates from the homepage');
   storefrontSettings = { ...storefrontSettings, whatsappUrl: 'https://wa.me/message/PREVIEW' };
   assert.match((await request('/shop')).body, /class="store-whatsapp" href="https:\/\/wa\.me\/message\/PREVIEW"/);
   assert.ok(!(await request('/checkout')).body.includes('class="store-whatsapp"'), 'keep the floating chat clear of checkout controls');

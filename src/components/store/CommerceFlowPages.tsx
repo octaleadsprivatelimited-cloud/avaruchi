@@ -28,7 +28,7 @@ import { CatalogImage } from "./CatalogImage";
 import { customerTransactionPath, loginReturnPath } from "@/lib/transactions";
 import { toast, Toaster } from "sonner";
 import { usePostalLookup } from "@/lib/postal-lookup";
-import { deliveryRateEstimate, freeDeliveryQualifies } from "@/lib/delivery-policy";
+import { deliveryRateEstimate, freeDeliveryQualifies, usesWeightBasedDelivery } from "@/lib/delivery-policy";
 import { OnlineCheckoutError, openOnlineCheckout, type PaymentProof } from "@/lib/online-checkout";
 
 async function reportCheckoutFailure(error: unknown, attempt: { orderNumber: string; providerOrderId: string; attemptToken: string }) {
@@ -159,14 +159,20 @@ export function CartPage() {
   useCommerceImpression("view_cart", analyticsItemsForCart(cart.lines));
   const storefront = useStorefrontConfig();
   const coupon = useCoupon(cart.lines);
-  const qualifiesForFreeShipping =
-    storefront.settingsLoaded !== false && (coupon.applied?.freeShipping ||
-    freeDeliveryQualifies(storefront, cart.subtotal) || (storefront.manualDeliveryEnabled && storefront.deliveryCharge === 0));
-  const estimatedShipping = qualifiesForFreeShipping ? 0 : storefront.manualDeliveryEnabled ? storefront.deliveryCharge : 0;
+  const subtotal = Math.round(cart.subtotal * 100) / 100;
+  const canEstimateShipping = storefront.settingsLoaded !== false && cart.hydrated &&
+    !usesWeightBasedDelivery(storefront) && !cart.lines.some(line => line.unresolved);
+  let estimatedShipping: number | undefined;
+  if (coupon.applied?.freeShipping || (canEstimateShipping && freeDeliveryQualifies(storefront, subtotal))) {
+    estimatedShipping = 0;
+  } else if (canEstimateShipping && storefront.manualDeliveryEnabled) {
+    estimatedShipping = storefront.deliveryCharge;
+  }
   const estimatedTotal = Math.max(
     0,
-    cart.subtotal - (coupon.applied?.discount || 0) + estimatedShipping,
+    subtotal - (coupon.applied?.discount || 0) + (estimatedShipping ?? 0),
   );
+  const totalLabel = `${estimatedShipping === undefined ? "Items total" : "Estimated total"}${hasComboOffer ? "" : " before GST"}`;
   return (
     <StorePage>
       <main className="cart-page">
@@ -248,9 +254,9 @@ export function CartPage() {
               <div>
                 <span>Shipping</span>
                 <b>
-                  {qualifiesForFreeShipping
-                    ? "Complimentary"
-                    : storefront.manualDeliveryEnabled ? money(storefront.deliveryCharge) : "Calculated at checkout"}
+                  {estimatedShipping === undefined
+                    ? "Calculated at checkout"
+                    : estimatedShipping === 0 ? "Complimentary" : money(estimatedShipping)}
                 </b>
               </div>
               <div>
@@ -260,7 +266,7 @@ export function CartPage() {
               {coupon.applied&&<div className="coupon-saving"><span>Coupon {coupon.applied.code}</span><b>−{money(coupon.applied.discount)}</b></div>}
               <hr />
               <div className="summary-total">
-                <span>{hasComboOffer ? "Estimated total" : "Estimated total before GST"}</span>
+                <span>{totalLabel}</span>
                 <b>{money(estimatedTotal)}</b>
               </div>
               <CouponEntry coupon={coupon} />
@@ -526,7 +532,7 @@ export function CheckoutPage() {
     if (step >= 2 && paymentProvider) void requestQuote(paymentProvider, selectedService);
   // An admin pricing update replaces the displayed quote; placement also revalidates it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentProvider, storefront.deliveryCharge, storefront.freeShippingThreshold, storefront.deliveryMinDays, storefront.deliveryMaxDays, storefront.deliveryEstimateBasis, storefront.onlinePaymentDiscountEnabled, storefront.onlinePaymentDiscountType, storefront.onlinePaymentDiscountValue]);
+  }, [paymentProvider, storefront.manualDeliveryEnabled, storefront.deliveryCharge, storefront.freeShippingThreshold, storefront.weightBasedDelivery?.threshold, storefront.weightBasedDelivery?.chargePerKg, storefront.deliveryMinDays, storefront.deliveryMaxDays, storefront.deliveryEstimateBasis, storefront.onlinePaymentDiscountEnabled, storefront.onlinePaymentDiscountType, storefront.onlinePaymentDiscountValue]);
 
   const continueToPayment = () => {
     if (!quote || quoteBusy || coupon.busy || !selectedService) return;
@@ -1061,7 +1067,7 @@ export function CheckoutPage() {
           {quote && quote.onlinePaymentDiscount > 0 && <p className="coupon-saving"><span>Online-payment discount</span><b>−{money(quote.onlinePaymentDiscount)}</b></p>}
           <CouponEntry coupon={coupon} />
           <p className="checkout-total">
-            <span>Total</span>
+            <span>{quote ? "Total" : "Items total"}</span>
             <b>{money(total)}</b>
           </p>
         </aside>

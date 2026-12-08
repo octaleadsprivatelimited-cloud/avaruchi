@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config.js";
 import { signAccessToken } from "../src/security.js";
 import { defaultStorefrontConfig } from "../src/storefront-config.js";
 import { seedStore, type CommerceStore } from "../src/store.js";
+import { ManualShippingProvider } from "../src/providers.js";
 
 let server: Server, base: string, store: CommerceStore, adminToken: string, variantId: string;
 const config = loadConfig({ NODE_ENV: "production", DATABASE_URL: "mysql://unused:unused@localhost/test", USE_DATABASE: "true", JWT_SECRET: "manual-delivery-access-secret-32-characters", JWT_REFRESH_SECRET: "manual-delivery-refresh-secret-32-characters", INTEGRATION_ENCRYPTION_KEY: "manual-delivery-encryption-secret-32-characters", CORS_ORIGINS: "https://shop.example.com", PUBLIC_UPLOAD_BASE_URL: "https://shop.example.com/uploads" });
@@ -81,4 +82,62 @@ it("offers free India delivery below the old threshold and retains the promised 
   const placed = await call("/api/v1/checkout", "POST", checkoutInput(quote.total), false, crypto.randomUUID());
   expect(placed.status).toBe(201);
   expect(store.orders.get(placed.body.data.order.id)?.shippingSelection).toMatchObject({ chargedAmount: 0, etaMinDays: 4, etaDays: 5, etaBasis: "ORDER" });
+});
+
+const tierPolicy = { ...defaultStorefrontConfig, manualDeliveryEnabled: true, deliveryCharge: 59, freeShippingThreshold: 0, weightBasedDelivery: { threshold: 1000, chargePerKg: 49 } };
+it("requires the server subtotal and real weight for weighted manual quotes without changing legacy provider inputs", async () => {
+  const provider = new ManualShippingProvider(tierPolicy);
+  await expect(provider.rates({ destination: "500081" })).rejects.toMatchObject({ code: "DELIVERY_QUOTE_INPUT_INVALID" });
+  await expect(provider.rates({ destination: "500081", subtotal: 1000, weightGrams: 0 })).rejects.toMatchObject({ code: "DELIVERY_QUOTE_INPUT_INVALID" });
+  expect((await provider.rates({ destination: "500081", subtotal: 1000, weightGrams: 500 }))[0]?.amount.amount).toBe(24.5);
+  expect((await new ManualShippingProvider({ ...tierPolicy, weightBasedDelivery: null }).rates({ destination: "500081" }))[0]?.amount.amount).toBe(59);
+});
+
+it("uses pre-GST item subtotal at ₹999/₹1000 and persists the weighted rate without repricing old orders", async () => {
+  await call("/api/v1/admin/storefront-config", "PUT", tierPolicy, true);
+  const { product, variant } = store.getVariant(variantId);
+  variant.weightGrams = 500; variant.price = 999; product.taxRate = 18;
+  const below = (await call("/api/v1/checkout/quote", "POST", quoteInput())).body.data;
+  expect(below).toMatchObject({ subtotal: 999, tax: 179.82, shipping: 59, freeShipping: false });
+  variant.price = 1000;
+  const quote = (await call("/api/v1/checkout/quote", "POST", quoteInput())).body.data;
+  expect(quote).toMatchObject({ subtotal: 1000, tax: 180, shipping: 24.5, freeShipping: false, rates: [{ baseAmount: 24.5, shipping: 24.5 }], selectedShipping: { quotedAmount: 24.5, chargedAmount: 24.5 } });
+  const input = checkoutInput(quote.total), key = crypto.randomUUID();
+  const placed = await call("/api/v1/checkout", "POST", input, false, key);
+  expect(placed.status).toBe(201);
+  const order = store.orders.get(placed.body.data.order.id)!;
+  expect(order.shippingSelection).toMatchObject({ quotedAmount: 24.5, chargedAmount: 24.5 });
+  await setPolicy(89);
+  const replay = await call("/api/v1/checkout", "POST", input, false, key);
+  expect(replay.status).toBe(200);
+  expect(replay.body.data.order.shipping).toBe(24.5);
+});
+
+it("uses the sum of component pack weights for a fixed combo instead of the backing SKU weight", async () => {
+  await call("/api/v1/admin/storefront-config", "PUT", tierPolicy, true);
+  const first = store.getVariant(variantId), secondProduct = store.listProducts().find(item => item.id !== first.product.id)!;
+  const second = secondProduct.variants[0]!;
+  first.variant.price = 500; first.variant.weightGrams = 500; first.product.taxRate = 0;
+  second.price = 1000; second.weightGrams = 2000; second.stock = 50; second.reserved = 0; secondProduct.taxRate = 0;
+  const packageId = crypto.randomUUID(), offerVariantId = crypto.randomUUID();
+  store.saveProduct({ name: "Weighted package", slug: `weighted-${packageId}`, description: "Two existing product packs with a fixed package price", category: "Combos", status: "ACTIVE", taxRate: 0, specifications: { "Catalog purpose": "Combo offer" }, comboOffer: { packageId, components: [{ variantId, quantity: 1 }, { variantId: second.id, quantity: 1 }] }, media: [], variants: [{ id: offerVariantId, sku: `WEIGHTED-${packageId}`, title: "Complete package", price: 1500, mrp: 1500, active: true, stock: 0, reserved: 0, weightGrams: 1, attributes: { Package: "Complete package" } }] });
+  const bundle = await call("/api/v1/checkout/quote", "POST", { ...quoteInput(), lines: [{ variantId: offerVariantId, quantity: 1 }] });
+  expect(bundle.status).toBe(200);
+  expect(bundle.body.data).toMatchObject({ subtotal: 1500, shipping: 122.5, freeShipping: false });
+  const mixed = await call("/api/v1/checkout/quote", "POST", { ...quoteInput(), lines: [{ variantId: offerVariantId, quantity: 1 }, { variantId, quantity: 2 }] });
+  expect(mixed.status).toBe(200);
+  expect(mixed.body.data).toMatchObject({ subtotal: 2500, shipping: 171.5 });
+});
+
+it("chooses the weight tier before coupons and preserves an eligible free-shipping coupon", async () => {
+  await call("/api/v1/admin/storefront-config", "PUT", tierPolicy, true);
+  const variant = store.getVariant(variantId).variant;
+  variant.price = 1000; variant.weightGrams = 500;
+  const coupon = { code: "TIER200", type: "FIXED_AMOUNT" as const, value: 200, minimumSpend: 0, enabled: true, startsAt: Date.now() - 1000, endsAt: Date.now() + 100000, perUserLimit: 1, used: 0 };
+  store.coupons.set(coupon.code, coupon);
+  const discounted = (await call("/api/v1/checkout/quote", "POST", { ...quoteInput(), couponCode: coupon.code })).body.data;
+  expect(discounted).toMatchObject({ subtotal: 1000, couponDiscount: 200, shipping: 24.5, freeShipping: false });
+  store.coupons.set("TIERSHIP", { ...coupon, code: "TIERSHIP", type: "FREE_SHIPPING", value: 0 });
+  const free = (await call("/api/v1/checkout/quote", "POST", { ...quoteInput(), couponCode: "TIERSHIP" })).body.data;
+  expect(free).toMatchObject({ shipping: 0, freeShipping: true, rates: [{ baseAmount: 24.5, shipping: 0 }], selectedShipping: { quotedAmount: 24.5, chargedAmount: 0 } });
 });
