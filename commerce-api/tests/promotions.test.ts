@@ -44,6 +44,7 @@ const config: AppConfig = {
 beforeAll(async () => {
   const store = new CommerceStore();
   const admin = store.createUser({ name: "Admin", email: "avaruchi.admin.fixture@gmail.com", role: "ADMIN", permissions: ["*"] });
+  store.coupons.set("WELCOME", { code: "WELCOME", type: "PERCENTAGE", value: 10, minimumSpend: 0, startsAt: Date.now() - 60000, endsAt: Date.now() + 86400000, enabled: true, used: 0, perUserLimit: 1 });
   token = signAccessToken({ sub: admin.id, role: admin.role, permissions: admin.permissions }, config.JWT_SECRET);
   const { app } = await createApp({ config, store });
   server = app.listen(0);
@@ -73,4 +74,7 @@ it("publishes the admin switch, retains editable content and restores it when en
   expect(restored.welcomePopupEnabled).toBe(true);
   expect(restored.banners).toHaveLength(2);
   expect(restored.popups).toHaveLength(1);
+  const removed = await fetch(`${base}/api/v1/admin/coupons/WELCOME?permanent=true`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+  expect(removed.status).toBe(200);
+  expect((await (await fetch(`${base}/api/v1/storefront/promotions`)).json()).data.popups).toEqual([]);
 });

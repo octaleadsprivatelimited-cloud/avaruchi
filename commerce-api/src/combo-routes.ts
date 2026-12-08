@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type express from "express";
-import type { CommerceStore, StoredProduct } from "./store.js";
+import type { CommerceStore, StoredCoupon, StoredProduct } from "./store.js";
 import { comboOfferProductDto } from "./admin-products.js";
 import { isComboOfferProduct } from "./bundle-offers.js";
 import type { PrismaPersistence } from "./persistence.js";
@@ -19,9 +19,10 @@ type Dependencies = {
   authorize: (permission: string) => express.RequestHandler;
   hostname: (req: express.Request) => string;
   cartKey: (req: express.Request, res: express.Response) => string;
+  readCoupons: (codes?: string[]) => Promise<StoredCoupon[]>;
 };
 
-export function registerComboRoutes({ app, store, persistence, auth, optionalAuth, authorize, hostname, cartKey }: Dependencies) {
+export function registerComboRoutes({ app, store, persistence, auth, optionalAuth, authorize, hostname, cartKey, readCoupons }: Dependencies) {
   const development = new Map<string, ComboPackage[]>();
   const key = (req: express.Request) => `combos:${hostname(req)}`;
   const read = async (req: express.Request) => comboPackagesSchema.parse(
@@ -66,32 +67,41 @@ export function registerComboRoutes({ app, store, persistence, auth, optionalAut
     writes = operation.then(() => undefined, () => undefined);
     return operation;
   };
-  const dto = (combo: ComboPackage) => {
+  const comboCoupons = async (combos: Pick<ComboPackage, "couponCode">[]) => new Map(
+    (await readCoupons([...new Set(combos.map(combo => combo.couponCode).filter(Boolean))])).map(coupon => [coupon.code, coupon]),
+  );
+  const dto = (combo: ComboPackage, coupon?: StoredCoupon) => {
     const result = resolveCombo(combo, store.listProducts());
     let couponOffer: { code: string; discount: number; minimumSpend: number; expiresAt: string; freeShipping: boolean } | null = null;
-    if (combo.couponCode && !result.issues.length) {
-      const coupon = store.coupons.get(combo.couponCode);
+    if (coupon && !result.issues.length) {
       try {
         const benefit = couponBenefit(coupon, combo.components.map(item => {
           const { product, variant } = store.getVariant(item.variantId);
           return { productId: product.id, unitPrice: variant.price, quantity: item.quantity };
         }));
-        couponOffer = { code: coupon!.code, discount: benefit.discount, minimumSpend: coupon!.minimumSpend, expiresAt: new Date(coupon!.endsAt).toISOString(), freeShipping: benefit.freeShipping };
+        couponOffer = { code: coupon.code, discount: benefit.discount, minimumSpend: coupon.minimumSpend, expiresAt: new Date(coupon.endsAt).toISOString(), freeShipping: benefit.freeShipping };
       } catch { /* Expired/ineligible offers are not advertised. Checkout revalidates customer eligibility. */ }
     }
     return { ...result, couponOffer: result.fixedPrice !== null ? null : couponOffer };
   };
   const respond = (res: express.Response, data: unknown, status = 200) => res.status(status).json({ success: true, data, message: "Success" });
 
-  app.get("/api/v1/combos", async (req, res) => respond(res, (await read(req)).filter(item => item.status === "ACTIVE").map(dto).filter(item => !item.issues.length)));
-  app.get("/api/v1/admin/combos", auth, authorize("products:read"), async (req, res) => respond(res, (await read(req)).map(item => ({ ...item, fixedPrice: item.fixedPrice === null || !item.offerVariantId ? null : store.listProducts().flatMap(product => product.variants).find(variant => variant.id === item.offerVariantId)?.price ?? null, preview: dto(item) }))));
+  app.get("/api/v1/combos", async (req, res) => {
+    const items = (await read(req)).filter(item => item.status === "ACTIVE");
+    const coupons = await comboCoupons(items);
+    return respond(res, items.map(item => dto(item, coupons.get(item.couponCode))).filter(item => !item.issues.length));
+  });
+  app.get("/api/v1/admin/combos", auth, authorize("products:read"), async (req, res) => {
+    const items = await read(req);
+    const coupons = await comboCoupons(items);
+    return respond(res, items.map(item => ({ ...item, fixedPrice: item.fixedPrice === null || !item.offerVariantId ? null : store.listProducts().flatMap(product => product.variants).find(variant => variant.id === item.offerVariantId)?.price ?? null, preview: dto(item, coupons.get(item.couponCode)) })));
+  });
   app.get("/api/v1/admin/combos/catalog", auth, authorize("products:read"), (_req, res) => respond(res, store.listProducts().filter(product => product.status !== "ARCHIVED" && !isSampleProduct(product) && !isComboOfferProduct(product)).map(product => ({
     id: product.id, name: product.name, status: product.status, taxRate: product.taxRate,
     variants: product.variants.filter(variant => variant.active).map(variant => ({ id: variant.id, title: variant.title, price: variant.price, available: Math.max(0, variant.stock - variant.reserved) })),
   }))));
-  app.get("/api/v1/admin/combos/coupons", auth, authorize("products:read"), (_req, res) => respond(res, [...store.coupons.values()].map(coupon => ({ code: coupon.code, enabled: coupon.enabled, startsAt: coupon.startsAt, endsAt: coupon.endsAt }))));
-  const input = (req: express.Request, existing?: ComboPackage) => {
-    const requested = comboPackageSchema.parse(req.body);
+  app.get("/api/v1/admin/combos/coupons", auth, authorize("products:read"), async (_req, res) => respond(res, (await readCoupons()).map(coupon => ({ code: coupon.code, enabled: coupon.enabled, startsAt: coupon.startsAt, endsAt: coupon.endsAt }))));
+  const input = (requested: ReturnType<typeof comboPackageSchema.parse>, coupons: Map<string, StoredCoupon>, existing?: ComboPackage) => {
     const archiving = requested.status === "ARCHIVED" && Boolean(existing);
     // Archiving an existing package preserves its stored composition even if a
     // pack has since disappeared. It cannot create or replace invalid links.
@@ -101,28 +111,33 @@ export function registerComboRoutes({ app, store, persistence, auth, optionalAut
     const value = archiving ? { ...preserved, components: existing!.components, couponCode: existing!.couponCode, fixedPrice: currentPrice ?? existing!.fixedPrice, image: existing!.image, imageAlt: existing!.imageAlt } : preserved;
     const parsed = normalizeCombo(value, store.listProducts(), archiving);
     if (parsed.fixedPrice !== undefined && parsed.fixedPrice !== null && parsed.couponCode) throw new AppError(422, "COMBO_PRICING_CONFLICT", "Fixed-price packages cannot also include an offer code");
-    if (!archiving && parsed.couponCode && !store.coupons.has(parsed.couponCode)) throw new AppError(422, "COMBO_COUPON_INVALID", "Choose an existing coupon or leave the offer code empty");
+    if (!archiving && parsed.couponCode && !coupons.has(parsed.couponCode)) throw new AppError(422, "COMBO_COUPON_INVALID", "Choose an existing coupon or leave the offer code empty");
     return parsed;
   };
   app.post("/api/v1/admin/combos", auth, authorize("products:create"), validate(comboPackageSchema), async (req, res) => {
-    const combo = { ...input(req), id: crypto.randomUUID(), updatedAt: new Date().toISOString() };
+    const requested = comboPackageSchema.parse(req.body);
+    const coupons = await comboCoupons([requested]);
+    const combo = { ...input(requested, coupons), id: crypto.randomUUID(), updatedAt: new Date().toISOString() };
     const items = await write(req, items => [...items, combo]);
     const saved = items.find(item => item.id === combo.id)!;
-    return respond(res, { ...saved, preview: dto(saved) }, 201);
+    return respond(res, { ...saved, preview: dto(saved, coupons.get(saved.couponCode)) }, 201);
   });
   app.put("/api/v1/admin/combos/:id", auth, authorize("products:update"), validate(comboPackageSchema), async (req, res) => {
+    const requested = comboPackageSchema.parse(req.body);
+    const coupons = await comboCoupons([requested]);
     const items = await write(req, current => {
       const existing = current.find(item => item.id === req.params.id);
       if (!existing) throw new AppError(404, "COMBO_NOT_FOUND", "Combo package not found");
-      const parsed = input(req, existing);
+      const parsed = input(requested, coupons, existing);
       return current.map(item => item.id === req.params.id ? { ...parsed, id: item.id, updatedAt: new Date().toISOString() } : item);
     });
     const combo = items.find(item => item.id === req.params.id)!;
-    return respond(res, { ...combo, preview: dto(combo) });
+    return respond(res, { ...combo, preview: dto(combo, coupons.get(combo.couponCode)) });
   });
   app.put("/api/v1/cart/combos/:id", optionalAuth, validate(comboCartSchema), async (req, res) => {
     const combo = (await read(req)).find(item => item.id === req.params.id && item.status === "ACTIVE");
     if (!combo) throw new AppError(404, "COMBO_NOT_FOUND", "This combo package is not available");
+    const coupons = await comboCoupons([combo]);
     const lines = comboCartLines(combo, req.body.lines, store.listProducts());
     const owner = cartKey(req, res);
     // Persist the whole cart in one transaction before updating the in-memory
@@ -131,6 +146,6 @@ export function registerComboRoutes({ app, store, persistence, auth, optionalAut
     else assertComboCartBaseline([...(store.carts.get(owner) || [])].map(([variantId, quantity]) => ({ variantId, quantity })), req.body.lines, lines);
     store.carts.set(owner, new Map(lines.map(item => [item.variantId, item.quantity])));
     const backing = combo.offerVariantId && combo.fixedPrice !== null ? store.listProducts().find(product => product.variants.some(variant => variant.id === combo.offerVariantId)) : undefined;
-    return respond(res, { lines, combo: dto(combo), ...(backing ? { product: comboOfferProductDto(backing, store.listProducts()) } : {}) });
+    return respond(res, { lines, combo: dto(combo, coupons.get(combo.couponCode)), ...(backing ? { product: comboOfferProductDto(backing, store.listProducts()) } : {}) });
   });
 }

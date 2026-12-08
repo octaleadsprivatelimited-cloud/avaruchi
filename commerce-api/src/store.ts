@@ -163,6 +163,21 @@ export type StoredIntegration = {
   publicConfig: Record<string, unknown>;
   updatedAt: string;
 };
+export type StoredCoupon = {
+  code: string;
+  type: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
+  value: number;
+  minimumSpend: number;
+  maximumDiscount?: number;
+  startsAt: number;
+  endsAt: number;
+  enabled: boolean;
+  usageLimit?: number;
+  perUserLimit: number;
+  used: number;
+  appliesTo?: "ALL_PRODUCTS" | "SELECTED_PRODUCTS";
+  productIds?: string[];
+};
 export class CommerceStore {
   users = new Map<string, StoredUser>();
   products = new Map<string, StoredProduct>();
@@ -173,24 +188,7 @@ export class CommerceStore {
   auditLogs: Array<Record<string, unknown>> = [];
   carts = new Map<string, Map<string, number>>();
   wishlists = new Map<string, Set<string>>();
-  coupons = new Map<
-    string,
-    {
-      code: string;
-      type: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
-      value: number;
-      minimumSpend: number;
-      maximumDiscount?: number;
-      startsAt: number;
-      endsAt: number;
-      enabled: boolean;
-      usageLimit?: number;
-      perUserLimit: number;
-      used: number;
-      appliesTo?: "ALL_PRODUCTS" | "SELECTED_PRODUCTS";
-      productIds?: string[];
-    }
-  >();
+  coupons = new Map<string, StoredCoupon>();
   returns = new Map<
     string,
     {

@@ -7,11 +7,12 @@ import { signAccessToken } from "../src/security.js";
 import { defaultStorefrontConfig } from "../src/storefront-config.js";
 import type { CommerceStore } from "../src/store.js";
 
-let server: Server, base: string, store: CommerceStore, adminToken: string;
+let server: Server, base: string, store: CommerceStore, adminToken: string, customerToken: string;
 let selectedId: string, selectedVariant: string, secondPack: string, otherVariant: string;
 const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "mysql://unused:unused@localhost/test", USE_DATABASE: "false", JWT_SECRET: "coupon-access-secret-at-least-32-characters", JWT_REFRESH_SECRET: "coupon-refresh-secret-at-least-32-characters", INTEGRATION_ENCRYPTION_KEY: "coupon-encryption-secret-at-least-32-characters" });
-async function call(path: string, method = "GET", body?: unknown, admin = false) {
-  const response = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(admin ? { authorization: `Bearer ${adminToken}` } : {}), ...(path === "/api/v1/checkout" ? { "idempotency-key": crypto.randomUUID() } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+async function call(path: string, method = "GET", body?: unknown, authorization: boolean | string = false) {
+  const token = authorization === true ? adminToken : authorization;
+  const response = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(path === "/api/v1/checkout" ? { "idempotency-key": crypto.randomUUID() } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: response.status, body: await response.json() };
 }
 const offer = (patch = {}) => ({ code: "SELECT20", type: "PERCENTAGE", value: 20, minimumSpend: 0, startsAt: new Date(Date.now() - 60000).toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), enabled: true, perUserLimit: 1, appliesTo: "SELECTED_PRODUCTS", productIds: [selectedId], ...patch });
@@ -23,6 +24,8 @@ beforeEach(async () => {
   const result = await createApp({ config, persistence: null }); store = result.store;
   const admin = store.createUser({ name: "Coupon admin fixture", email: "avaruchi.admin.fixture@gmail.com", role: "ADMIN", permissions: ["*"] });
   adminToken = signAccessToken({ sub: admin.id, role: "ADMIN", permissions: ["*"], authVersion: admin.authVersion || 0 }, config.JWT_SECRET);
+  const customer = store.createUser({ name: "Coupon customer fixture", email: "customer@example.com", role: "CUSTOMER", permissions: [] });
+  customerToken = signAccessToken({ sub: customer.id, role: customer.role, permissions: [], authVersion: customer.authVersion || 0 }, config.JWT_SECRET);
   const [selected, other] = store.listProducts(); selectedId = selected!.id;
   const variant = selected!.variants[0]!; selectedVariant = variant.id;
   variant.price = 100; variant.stock = 100; variant.reserved = 0; variant.active = true; selected!.taxRate = 5; selected!.status = "ACTIVE";
@@ -41,6 +44,30 @@ it("round trips selected products and requires authorized, valid non-empty produ
   expect((await save({ productIds: [crypto.randomUUID()] })).body.error.code).toBe("COUPON_PRODUCT_NOT_FOUND");
   expect((await save({ productIds: [selectedId, selectedId] })).body.data.productIds).toEqual([selectedId]);
   expect((await call("/api/v1/admin/coupons", "GET", undefined, true)).body.data).toEqual(expect.arrayContaining([expect.objectContaining({ code: "SELECT20", appliesTo: "SELECTED_PRODUCTS", productIds: [selectedId] })]));
+});
+it("permanently removes the coupon from Marketing and checkout while retaining a placed order's discount", async () => {
+  const path = "/api/v1/admin/coupons/%20select20%20";
+  const permanentPath = `${path}?permanent=true`;
+  await save();
+  expect((await call(permanentPath, "DELETE")).status).toBe(401);
+  expect((await call(permanentPath, "DELETE", undefined, customerToken)).status).toBe(403);
+  const legacy = await call(path, "DELETE", undefined, true);
+  expect(legacy.status).toBe(409);
+  expect(legacy.body.error.code).toBe("COUPON_DELETE_CONFIRMATION_REQUIRED");
+  expect(store.coupons.get("SELECT20")?.enabled).toBe(true);
+  const checkout = { ...quoteInput(), contact: { name: "Coupon fixture", email: "coupon@example.com", phone: "9876543210" }, shippingAddress: { line1: "Fixture Street", city: "Hyderabad", state: "Telangana", country: "IN" } };
+  const placed = await call("/api/v1/checkout", "POST", checkout);
+  expect(placed.status).toBe(201);
+  expect((await call(permanentPath, "DELETE", undefined, true)).body.data).toEqual({ code: "SELECT20" });
+  expect(store.coupons.has("SELECT20")).toBe(false);
+  expect(store.auditLogs[0]).toMatchObject({ action: "coupon.deleted", resourceId: "SELECT20" });
+  expect((await call("/api/v1/admin/coupons", "GET", undefined, true)).body.data).not.toEqual(expect.arrayContaining([expect.objectContaining({ code: "SELECT20" })]));
+  expect((await call(permanentPath, "DELETE", undefined, true)).status).toBe(404);
+  expect((await validate()).body.error.code).toBe("COUPON_NOT_APPLICABLE");
+  expect((await call("/api/v1/checkout/quote", "POST", quoteInput())).body.error.code).toBe("COUPON_NOT_APPLICABLE");
+  expect((await call("/api/v1/checkout", "POST", checkout)).body.error.code).toBe("COUPON_NOT_APPLICABLE");
+  expect(store.orders.size).toBe(1);
+  expect(store.orders.get(placed.body.data.order.id)).toMatchObject({ total: 669, discount: 20, invoiceSnapshot: { discounts: { coupon: 20 } } });
 });
 it("defaults legacy coupons to all products and clears selected ids when changed to all", async () => {
   const { appliesTo: _scope, productIds: _ids, ...legacy } = offer();

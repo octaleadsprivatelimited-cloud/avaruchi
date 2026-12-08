@@ -260,6 +260,15 @@ export async function createApp(overrides?: {
     await persistence.refreshCatalog?.(store, () =>
       pendingCatalogueReservations === 0 && catalogueReservationVersion === version);
   };
+  const readCoupons = async (codes?: string[]) => {
+    if (codes?.length === 0) return [];
+    return persistence
+      ? persistence.listCoupons(codes)
+      : codes ? codes.flatMap(code => {
+          const coupon = store.coupons.get(code);
+          return coupon ? [coupon] : [];
+        }) : [...store.coupons.values()];
+  };
   const resolvePaymentProvider = (requested: string) => {
     const integration = selectRuntimeIntegration(
       store.integrations.values(),
@@ -893,7 +902,10 @@ export async function createApp(overrides?: {
         await readPromotions(requestHostname(req)),
       );
     res.setHeader("Cache-Control", "no-store");
-    return ok(res, publicPromotionConfig(settings, returning));
+    const campaigns = publicPromotionConfig(settings, returning);
+    const codes = [...new Set(campaigns.popups.map(popup => popup.couponCode).filter(Boolean))];
+    const available = new Set((await readCoupons(codes)).map(coupon => coupon.code));
+    return ok(res, { ...campaigns, popups: campaigns.popups.filter(popup => !popup.couponCode || available.has(popup.couponCode)) });
   });
   app.post(
     "/api/v1/storefront/recommendations",
@@ -1506,7 +1518,7 @@ export async function createApp(overrides?: {
     "/api/v1/admin/coupons",
     auth,
     authorize("marketing:update"),
-    (_req, res) => ok(res, [...store.coupons.values()]),
+    async (_req, res) => ok(res, await readCoupons()),
   );
   app.get("/api/v1/auth/me", auth, (req, res) => {
     const user = store.users.get(req.principal!.sub);
@@ -2194,7 +2206,7 @@ export async function createApp(overrides?: {
     await refreshCatalog();
     next();
   });
-  registerComboRoutes({ app, store, persistence, auth, optionalAuth, authorize, hostname: requestHostname, cartKey });
+  registerComboRoutes({ app, store, persistence, auth, optionalAuth, authorize, hostname: requestHostname, cartKey, readCoupons });
   app.get(
     "/api/v1/cart",
     optionalAuth,
@@ -2295,8 +2307,8 @@ export async function createApp(overrides?: {
     return expanded.lines.map(line => ({ productId: store.getVariant(line.variantId).product.id, unitPrice: line.unitPrice, quantity: line.quantity }));
   };
   app.post("/api/v1/coupons/validate", optionalAuth, validate(couponValidationSchema), async (req, res) => {
-    const code = String(req.body?.code || "").toUpperCase(),
-      coupon = store.coupons.get(code);
+    const code = String(req.body?.code || "").toUpperCase();
+    const [coupon] = await readCoupons([code]);
     const benefit = couponBenefit(coupon, couponCartLines(req.body.lines));
     if (req.principal && persistence) {
       const usage = await persistence.couponUsageForUser(code, req.principal.sub);
@@ -2324,10 +2336,10 @@ export async function createApp(overrides?: {
       };
       if (coupon.productIds.some((id: string) => !store.products.has(id)))
         throw new AppError(400, "COUPON_PRODUCT_NOT_FOUND", "One or more selected products no longer exist");
-      await persistence?.saveCoupon(coupon);
-      store.coupons.set(coupon.code, coupon);
-      store.auditLogs.unshift({ id: crypto.randomUUID(), action: "coupon.saved", resource: "Coupon", resourceId: coupon.code, actorId: req.principal!.sub, createdAt: new Date().toISOString() });
-      return ok(res, coupon, "Coupon saved");
+      const saved = persistence ? await persistence.saveCoupon(coupon) : coupon;
+      store.coupons.set(saved.code, saved);
+      store.auditLogs.unshift({ id: crypto.randomUUID(), action: "coupon.saved", resource: "Coupon", resourceId: saved.code, actorId: req.principal!.sub, createdAt: new Date().toISOString() });
+      return ok(res, saved, "Coupon saved");
     },
   );
   app.delete(
@@ -2335,13 +2347,15 @@ export async function createApp(overrides?: {
     auth,
     authorize("marketing:update"),
     async (req, res) => {
+      if (req.query.permanent !== "true")
+        throw new AppError(409, "COUPON_DELETE_CONFIRMATION_REQUIRED", "Refresh the Marketing page and confirm Delete coupon to permanently remove this code.");
       const code = String(req.params.code || "").trim().toUpperCase();
-      const coupon = store.coupons.get(code);
-      if (!coupon) throw new AppError(404, "COUPON_NOT_FOUND", "Coupon not found");
-      coupon.enabled = false;
-      await persistence?.archiveCoupon(code);
-      store.auditLogs.unshift({ id: crypto.randomUUID(), action: "coupon.archived", resource: "Coupon", resourceId: code, actorId: req.principal!.sub, createdAt: new Date().toISOString() });
-      return ok(res, coupon, "Coupon archived");
+      const actorId = req.principal!.sub;
+      const deleted = persistence ? await persistence.deleteCoupon(code, actorId) : store.coupons.delete(code);
+      if (!deleted) throw new AppError(404, "COUPON_NOT_FOUND", "Coupon not found");
+      if (persistence) store.coupons.delete(code);
+      store.auditLogs.unshift({ id: crypto.randomUUID(), action: "coupon.deleted", resource: "Coupon", resourceId: code, actorId, createdAt: new Date().toISOString() });
+      return ok(res, { code }, "Coupon deleted");
     },
   );
   const calculateCheckoutQuote = async (
@@ -2385,9 +2399,7 @@ export async function createApp(overrides?: {
         "The selected delivery service is no longer available",
       );
 
-    const coupon = input.couponCode
-        ? store.coupons.get(input.couponCode.trim().toUpperCase())
-        : undefined;
+    const [coupon] = input.couponCode ? await readCoupons([input.couponCode.trim().toUpperCase()]) : [];
     const benefit = input.couponCode ? couponBenefit(coupon, couponCartLines(input.lines)) : undefined;
     const couponDiscount = benefit?.discount || 0,
       freeShipping =
@@ -2684,7 +2696,9 @@ export async function createApp(overrides?: {
             refunds: [],
           };
         else if (isCod) order.payment = null;
-        await persistence?.saveOrderAndReservations(
+        if (!persistence && coupon && store.coupons.get(coupon.code) !== coupon)
+          throw new AppError(409, "CHECKOUT_PRICE_CHANGED", "The coupon changed. Review the updated total before placing your order.");
+        if (persistence) await persistence.saveOrderAndReservations(
           order,
           {
             ...(quote.containsOffers ? { comboSelections: req.body.lines } : {}),

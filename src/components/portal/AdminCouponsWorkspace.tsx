@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Archive, Plus, Save, TicketPercent } from "lucide-react";
+import { AlertTriangle, Plus, Save, TicketPercent, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { commerceApi } from "../../lib/commerce-api";
+import { CommerceApiError, commerceApi } from "../../lib/commerce-api";
 
 type CouponType = "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
 type ProductScope = "ALL_PRODUCTS" | "SELECTED_PRODUCTS";
@@ -26,11 +26,13 @@ const statusOf = (coupon: Coupon) => !coupon.enabled ? "Paused" : new Date(coupo
 
 export function AdminCouponsWorkspace() {
   const [items, setItems] = useState<Coupon[]>([]), [form, setForm] = useState<FormState>(fresh);
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [saving, setSaving] = useState(false), [error, setError] = useState("");
   const [products, setProducts] = useState<ProductOption[]>([]), [productSearch, setProductSearch] = useState("");
   const [productsLoading, setProductsLoading] = useState(true), [productsError, setProductsError] = useState("");
   const [editingCode, setEditingCode] = useState("");
+  const [deletingCode, setDeletingCode] = useState("");
   const editing = !!editingCode;
+  const busy = saving || !!deletingCode;
   const load = useCallback(() => commerceApi<Coupon[]>("/api/v1/admin/coupons").then(setItems).catch(reason => setError(reason instanceof Error ? reason.message : "Coupons could not be loaded")), []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -62,25 +64,43 @@ export function AdminCouponsWorkspace() {
     setForm({ code: coupon.code, type: coupon.type, value: String(coupon.value), minimumSpend: String(coupon.minimumSpend), maximumDiscount: coupon.maximumDiscount === undefined ? "" : String(coupon.maximumDiscount), startsAt: localDate(coupon.startsAt), endsAt: localDate(coupon.endsAt), enabled: coupon.enabled, usageLimit: coupon.usageLimit === undefined ? "" : String(coupon.usageLimit), perUserLimit: String(coupon.perUserLimit || 1), appliesTo: coupon.appliesTo || "ALL_PRODUCTS", productIds: coupon.productIds || [] });
   };
   const save = async () => {
+    if (busy) return;
     if (!editing && items.some(item => item.code === form.code.trim().toUpperCase())) { setError("This code already exists. Choose it from All coupons to edit."); return; }
     if (form.appliesTo === "SELECTED_PRODUCTS" && !form.productIds.length) { setError("Select at least one product."); return; }
-    setBusy(true); setError("");
+    setSaving(true); setError("");
     try {
       const payload = { code: form.code.trim().toUpperCase(), type: form.type, value: form.type === "FREE_SHIPPING" ? 0 : Number(form.value), minimumSpend: Number(form.minimumSpend), maximumDiscount: form.maximumDiscount ? Number(form.maximumDiscount) : undefined, startsAt: new Date(form.startsAt).toISOString(), endsAt: new Date(form.endsAt).toISOString(), enabled: form.enabled, usageLimit: form.usageLimit ? Number(form.usageLimit) : undefined, perUserLimit: Number(form.perUserLimit), appliesTo: form.appliesTo, productIds: form.appliesTo === "SELECTED_PRODUCTS" ? form.productIds : [] };
       await commerceApi<Coupon>("/api/v1/admin/coupons", { method: "PUT", body: JSON.stringify(payload) });
       toast.success(`Coupon ${payload.code} saved`); setForm(fresh()); setEditingCode(""); await load();
     } catch (reason) { const message = reason instanceof Error ? reason.message : "Coupon could not be saved"; setError(message); toast.error(message); }
-    finally { setBusy(false); }
+    finally { setSaving(false); }
   };
-  const archive = async (code: string) => {
-    if (!window.confirm(`Pause coupon ${code}? Existing order history will be preserved.`)) return;
+  const deleteCoupon = async (code: string) => {
+    if (busy || !window.confirm(`Permanently delete coupon ${code}? This cannot be undone. Existing order discounts will be kept.`)) return;
+
+    setDeletingCode(code);
+    setError("");
     try {
-      await commerceApi(`/api/v1/admin/coupons/${encodeURIComponent(code)}`, { method: "DELETE" });
-      toast.success(`${code} paused`); if (form.code === code) { setForm(fresh()); setEditingCode(""); } await load();
-    } catch (reason) { toast.error(reason instanceof Error ? reason.message : "Coupon could not be paused"); }
+      await commerceApi(`/api/v1/admin/coupons/${encodeURIComponent(code)}?permanent=true`, { method: "DELETE" }).catch(reason => {
+        if (!(reason instanceof CommerceApiError) || reason.code !== "COUPON_NOT_FOUND") throw reason;
+      });
+      setItems(current => current.filter(coupon => coupon.code !== code));
+      if (editingCode === code) {
+        setForm(fresh());
+        setEditingCode("");
+        setProductSearch("");
+      }
+      toast.success(`Coupon ${code} deleted`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "Coupon could not be deleted";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setDeletingCode("");
+    }
   };
   return <div className="coupon-admin">
-    <div className="editor-top"><div><p className="portal-eyebrow">Discounts</p><h2>Coupons</h2><span>Create controlled offers that are revalidated securely at checkout.</span></div><button className="secondary" onClick={() => { setForm(fresh()); setEditingCode(""); setProductSearch(""); setError(""); }}><Plus /> New coupon</button></div>
+    <div className="editor-top"><div><p className="portal-eyebrow">Discounts</p><h2>Coupons</h2><span>Create controlled offers that are revalidated securely at checkout.</span></div><button className="secondary" disabled={busy} onClick={() => { setForm(fresh()); setEditingCode(""); setProductSearch(""); setError(""); }}><Plus /> New coupon</button></div>
     {error && <p className="settings-error" role="alert"><AlertTriangle />{error}</p>}
     <div className="coupon-admin-grid">
       <form className="panel coupon-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
@@ -110,12 +130,15 @@ export function AdminCouponsWorkspace() {
           </fieldset>}
           <label className="coupon-switch"><input type="checkbox" checked={form.enabled} onChange={event => field("enabled", event.target.checked)} /> Coupon enabled</label>
         </div>
-        <button className="primary coupon-save" disabled={busy || form.code.length < 3 || (form.appliesTo === "SELECTED_PRODUCTS" && (!form.productIds.length || productsLoading || !!productsError || !!missingSelections.length))}><Save />{busy ? "Saving…" : "Save coupon"}</button>
+        <button className="primary coupon-save" disabled={busy || form.code.length < 3 || (form.appliesTo === "SELECTED_PRODUCTS" && (!form.productIds.length || productsLoading || !!productsError || !!missingSelections.length))}><Save />{saving ? "Saving…" : "Save coupon"}</button>
       </form>
       <section className="panel coupon-list"><div className="panel-head"><div><h2>All coupons</h2><p>{items.length} configured</p></div></div>
         {items.length === 0 ? <div className="module-empty"><TicketPercent /><h3>No coupons yet</h3><p>Create your first offer using the form.</p></div> : items.map(coupon => <article key={coupon.code}>
-          <div className="coupon-icon"><TicketPercent /></div><div><button className="coupon-edit" onClick={() => edit(coupon)}>{coupon.code}</button><span>{coupon.type === "PERCENTAGE" ? `${coupon.value}% off` : coupon.type === "FIXED_AMOUNT" ? `₹${coupon.value} off` : "Free shipping"}</span><small>{coupon.appliesTo === "SELECTED_PRODUCTS" ? `${coupon.productIds?.length || 0} selected products` : "All products"}</small><small>{coupon.used}{coupon.usageLimit ? ` / ${coupon.usageLimit}` : ""} uses · {coupon.perUserLimit || 1} per customer</small></div>
-          <em className={`coupon-status ${statusOf(coupon).toLowerCase()}`}>{statusOf(coupon)}</em><button aria-label={`Pause coupon ${coupon.code}`} onClick={() => void archive(coupon.code)}><Archive /></button>
+          <div className="coupon-icon"><TicketPercent /></div><div><button className="coupon-edit" disabled={busy} onClick={() => edit(coupon)}>{coupon.code}</button><span>{coupon.type === "PERCENTAGE" ? `${coupon.value}% off` : coupon.type === "FIXED_AMOUNT" ? `₹${coupon.value} off` : "Free shipping"}</span><small>{coupon.appliesTo === "SELECTED_PRODUCTS" ? `${coupon.productIds?.length || 0} selected products` : "All products"}</small><small>{coupon.used}{coupon.usageLimit ? ` / ${coupon.usageLimit}` : ""} uses · {coupon.perUserLimit || 1} per customer</small></div>
+          <em className={`coupon-status ${statusOf(coupon).toLowerCase()}`}>{statusOf(coupon)}</em>
+          <button className="coupon-delete" type="button" aria-label={`Delete coupon ${coupon.code}`} aria-busy={deletingCode === coupon.code} disabled={busy} onClick={() => void deleteCoupon(coupon.code)}>
+            <Trash2 aria-hidden="true" />{deletingCode === coupon.code ? "Deleting…" : "Delete"}
+          </button>
         </article>)}
       </section>
     </div>

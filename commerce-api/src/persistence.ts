@@ -14,6 +14,7 @@ import { couponBenefit } from "./coupon-policy.js";
 import { googleAccountRole, isStoreAdminEmail } from "./auth-policy.js";
 import type {
   CommerceStore,
+  StoredCoupon,
   StoredIntegration,
   StoredOrder,
   StoredProduct,
@@ -60,6 +61,27 @@ const orderOperationsInclude = {
 type PersistedOrder = Prisma.OrderGetPayload<{
   include: typeof orderOperationsInclude;
 }>;
+
+const couponOrderCount = { _count: { select: { orders: true } } } as const;
+type PersistedCoupon = Prisma.CouponGetPayload<{ include: typeof couponOrderCount }>;
+
+function toStoredCoupon(coupon: PersistedCoupon): StoredCoupon {
+  return {
+    code: coupon.code,
+    type: coupon.type,
+    value: number(coupon.value),
+    minimumSpend: number(coupon.minimumSpend),
+    maximumDiscount: coupon.maximumDiscount === null ? undefined : number(coupon.maximumDiscount),
+    startsAt: coupon.startsAt.getTime(),
+    endsAt: coupon.endsAt.getTime(),
+    enabled: coupon.enabled,
+    usageLimit: coupon.usageLimit ?? undefined,
+    perUserLimit: coupon.perUserLimit,
+    appliesTo: coupon.appliesTo === "SELECTED_PRODUCTS" ? "SELECTED_PRODUCTS" : "ALL_PRODUCTS",
+    productIds: Array.isArray(coupon.productIds) ? coupon.productIds.filter((id): id is string => typeof id === "string") : [],
+    used: coupon._count.orders,
+  };
+}
 
 function toStoredOrder(order: PersistedOrder): StoredOrder {
   const snapshot = order.addressSnapshot as NonNullable<
@@ -223,9 +245,7 @@ export class PrismaPersistence {
         },
       }),
       this.db.order.findMany({ include: orderOperationsInclude }),
-      this.db.coupon.findMany({
-        include: { _count: { select: { orders: true } } },
-      }),
+      this.listCoupons(),
       this.db.integrationConfig.findMany(),
       this.db.cart.findMany({ include: { items: true } }),
       this.db.wishlistItem.findMany(),
@@ -309,24 +329,7 @@ export class PrismaPersistence {
       });
     }
     for (const order of orders) store.orders.set(order.id, toStoredOrder(order));
-    for (const coupon of coupons)
-      store.coupons.set(coupon.code, {
-        code: coupon.code,
-        type: coupon.type,
-        value: number(coupon.value),
-        minimumSpend: number(coupon.minimumSpend),
-        maximumDiscount: coupon.maximumDiscount
-          ? number(coupon.maximumDiscount)
-          : undefined,
-        startsAt: coupon.startsAt.getTime(),
-        endsAt: coupon.endsAt.getTime(),
-        enabled: coupon.enabled,
-        usageLimit: coupon.usageLimit || undefined,
-        perUserLimit: coupon.perUserLimit,
-        appliesTo: coupon.appliesTo === "SELECTED_PRODUCTS" ? "SELECTED_PRODUCTS" : "ALL_PRODUCTS",
-        productIds: Array.isArray(coupon.productIds) ? coupon.productIds.filter((id): id is string => typeof id === "string") : [],
-        used: coupon._count.orders,
-      });
+    for (const coupon of coupons) store.coupons.set(coupon.code, coupon);
     for (const integration of integrations)
       store.integrations.set(integration.id, {
         id: integration.id,
@@ -2317,22 +2320,10 @@ export class PrismaPersistence {
       await this.db.wishlistItem.deleteMany({ where: { userId, productId } });
   }
 
-  async saveCoupon(coupon: {
-    code: string;
-    type: "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
-    value: number;
-    minimumSpend: number;
-    maximumDiscount?: number;
-    startsAt: number;
-    endsAt: number;
-    enabled: boolean;
-    usageLimit?: number;
-    perUserLimit: number;
-    appliesTo?: "ALL_PRODUCTS" | "SELECTED_PRODUCTS";
-    productIds?: string[];
-  }) {
-    await this.db.coupon.upsert({
+  async saveCoupon(coupon: Omit<StoredCoupon, "used">) {
+    const saved = await this.db.coupon.upsert({
       where: { code: coupon.code },
+      include: couponOrderCount,
       update: {
         type: coupon.type,
         value: coupon.value,
@@ -2361,6 +2352,14 @@ export class PrismaPersistence {
         productIds: coupon.appliesTo === "SELECTED_PRODUCTS" ? coupon.productIds || [] : [],
       },
     });
+    return toStoredCoupon(saved);
+  }
+
+  async listCoupons(codes?: string[]) {
+    return (await this.db.coupon.findMany({
+      where: codes ? { code: { in: codes } } : undefined,
+      include: couponOrderCount,
+    })).map(toStoredCoupon);
   }
 
   async couponUsageForUser(code: string, userId: string) {
@@ -2370,8 +2369,22 @@ export class PrismaPersistence {
     return { used, limit: coupon.perUserLimit };
   }
 
-  async archiveCoupon(code: string) {
-    return this.db.coupon.updateMany({ where: { code }, data: { enabled: false } });
+  async deleteCoupon(code: string, actorId: string) {
+    return this.db.$transaction(async tx => {
+      const [coupon] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM Coupon WHERE code = ${code} FOR UPDATE
+      `;
+      if (!coupon) return false;
+
+      // Legacy usage rows restrict deletion. Orders retain their stored discount
+      // and invoice details when the foreign key clears the coupon link.
+      await tx.couponUsage.deleteMany({ where: { couponId: coupon.id } });
+      await tx.coupon.delete({ where: { id: coupon.id } });
+      await tx.auditLog.create({
+        data: { userId: actorId, action: "coupon.deleted", resource: "Coupon", resourceId: code },
+      });
+      return true;
+    });
   }
 
   async transitionOrder(
@@ -3775,11 +3788,12 @@ export class PrismaPersistence {
             throw new AppError(409, "CHECKOUT_PRICE_CHANGED", "Product pricing changed. Review the updated total before placing your order.");
         }
         }
-        const coupon = couponCode
-          ? await tx.coupon.findUnique({
-              where: { code: couponCode.trim().toUpperCase() },
-            })
-          : null;
+        // Hold a shared lock until the order records its coupon so concurrent
+        // deletion either wins first or leaves the accepted order intact.
+        const [lockedCoupon] = couponCode ? await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM Coupon WHERE code = ${couponCode.trim().toUpperCase()} LOCK IN SHARE MODE
+        ` : [];
+        const coupon = lockedCoupon ? await tx.coupon.findUnique({ where: { id: lockedCoupon.id } }) : null;
         if (couponCode && !coupon)
           throw new AppError(422, "COUPON_NOT_APPLICABLE", "Coupon is no longer available");
         if (coupon) {

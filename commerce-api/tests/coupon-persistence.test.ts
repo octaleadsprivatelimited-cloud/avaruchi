@@ -51,4 +51,50 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("persisted product coupons", (
       } finally { await p.disconnect(); }
     }
   });
+
+  it("deletes the coupon and legacy usage while preserving the saved order and payment", async () => {
+    const p = new PrismaPersistence(), fixture = crypto.randomUUID();
+    const code = `DELETE-${fixture.slice(0, 20)}`, userId = crypto.randomUUID(), orderId = crypto.randomUUID();
+    try {
+      await p.db.user.create({ data: { id: userId, email: `${fixture}@example.com`, name: "Deletion fixture", role: "ADMIN" } });
+      await p.saveCoupon({ code, type: "FIXED_AMOUNT", value: 25, minimumSpend: 0, startsAt: Date.now() - 60000, endsAt: Date.now() + 60000, enabled: false, perUserLimit: 1 });
+      const coupon = await p.db.coupon.findUniqueOrThrow({ where: { code } });
+      const snapshot = { discounts: { coupon: 25, couponFreeShipping: false, onlinePayment: 0 } };
+      await p.db.order.create({ data: {
+        id: orderId, number: `DELETE-${fixture}`, userId, couponId: coupon.id,
+        status: "PAYMENT_PENDING", subtotal: 100, discount: 25, tax: 0, shipping: 0, total: 75,
+        addressSnapshot: snapshot, idempotencyKey: fixture,
+        payments: { create: { provider: "razorpay", status: "CREATED", amount: 75, currency: "INR", idempotencyKey: `pay:${fixture}` } },
+        couponUsage: { create: { couponId: coupon.id, userId } },
+      } });
+
+      expect(await p.deleteCoupon(code, userId)).toBe(true);
+      expect(await p.deleteCoupon(code, userId)).toBe(false);
+      expect(await p.db.coupon.findUnique({ where: { code } })).toBeNull();
+      expect(await p.db.couponUsage.findUnique({ where: { orderId } })).toBeNull();
+      expect(await p.db.auditLog.count({ where: { resourceId: code, userId, action: "coupon.deleted" } })).toBe(1);
+
+      const stored = await p.db.order.findUniqueOrThrow({ where: { id: orderId }, include: { payments: true } });
+      expect(stored).toMatchObject({ status: "PAYMENT_PENDING", couponId: null, addressSnapshot: snapshot });
+      expect(Number(stored.discount)).toBe(25);
+      expect(Number(stored.total)).toBe(75);
+      expect(Number(stored.payments[0]?.amount)).toBe(75);
+      const reloaded = new CommerceStore(); await p.hydrate(reloaded);
+      expect(reloaded.coupons.has(code)).toBe(false);
+      expect(reloaded.orders.get(orderId)).toMatchObject({ total: 75, invoiceSnapshot: snapshot });
+      const attemptingCheckout = { ...reloaded.orders.get(orderId)!, id: crypto.randomUUID(), lines: [] };
+      await expect(p.saveOrderAndReservations(attemptingCheckout, snapshot, "razorpay", code)).rejects.toMatchObject({ code: "COUPON_NOT_APPLICABLE" });
+      await p.transitionOrder(orderId, "PAYMENT_PENDING", "CANCELLED", userId);
+      expect(await p.db.order.findUnique({ where: { id: orderId } })).toMatchObject({ status: "CANCELLED" });
+    } finally {
+      try {
+        await p.db.couponUsage.deleteMany({ where: { orderId } });
+        await p.db.payment.deleteMany({ where: { orderId } });
+        await p.db.order.deleteMany({ where: { id: orderId } });
+        await p.db.auditLog.deleteMany({ where: { userId } });
+        await p.db.coupon.deleteMany({ where: { code } });
+        await p.db.user.deleteMany({ where: { id: userId } });
+      } finally { await p.disconnect(); }
+    }
+  });
 });

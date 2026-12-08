@@ -1110,6 +1110,13 @@
 .coupon-list article button.coupon-edit{display:inline;text-align:left;width:auto;height:auto;padding:0;background:transparent;color:#222;font-weight:800;font-size:14px;border-radius:2px;cursor:pointer}
 .coupon-list article button.coupon-edit:hover{text-decoration:underline}
 .coupon-list article button.coupon-edit:focus-visible{outline:2px solid #315a35;outline-offset:4px}
+.coupon-list article{grid-template-columns:auto minmax(0,1fr) auto auto}
+.coupon-list article button.coupon-edit{overflow-wrap:anywhere}
+.coupon-list article button.coupon-delete{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:auto;min-height:44px;padding:0 8px;background:#f6e7e5;color:#8a3029;font-size:12px;font-weight:700}
+.coupon-list article button.coupon-delete:hover:not(:disabled){background:#f0d8d4}
+.coupon-list article button.coupon-delete:focus-visible{outline:2px solid #8a3029;outline-offset:3px}
+.coupon-list article button.coupon-delete:disabled{opacity:.65;cursor:wait}
+@media(max-width:480px){.coupon-list article{grid-template-columns:minmax(0,1fr) auto auto;gap:8px}.coupon-list .coupon-icon{display:none}}
 
 .coupon-editor{padding:20px;align-self:start}
 .coupon-list{align-self:start}
