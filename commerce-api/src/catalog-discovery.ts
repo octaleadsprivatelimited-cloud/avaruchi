@@ -1,4 +1,5 @@
 import type { StoredProduct, StoredVariant } from "./store.js";
+import { isComboOfferProduct } from "./bundle-offers.js";
 
 const publicPages = ["/", "/shop", "/combos", "/our-story", "/journal", "/contact", "/shipping-returns", "/privacy", "/terms"];
 const sitemapPageSize = 10000;
@@ -57,7 +58,7 @@ export function buildMerchantFeed(products: Iterable<StoredProduct>, origin: str
   const report: MerchantReport = { activeProducts: 0, eligibleItems: 0, excludedItems: 0, issues: [] };
   const items: string[] = [];
   for (const product of products) {
-    if (product.status !== "ACTIVE") continue;
+    if (product.status !== "ACTIVE" || isComboOfferProduct(product)) continue;
     report.activeProducts += 1;
     const variants = product.variants.filter((variant) => variant.active);
     if (isSampleProduct(product)) {
@@ -112,7 +113,7 @@ export function buildMerchantFeed(products: Iterable<StoredProduct>, origin: str
 
 export function buildSitemap(products: Iterable<StoredProduct>, origin: string, path = "/sitemap.xml") {
   const pages: Array<{ path: string; updated?: string; image?: string }> = publicPages.map((page) => ({ path: page }));
-  for (const product of products) if (product.status === "ACTIVE" && !isSampleProduct(product) && product.variants.some((variant) => variant.active)) {
+  for (const product of products) if (product.status === "ACTIVE" && !isSampleProduct(product) && !isComboOfferProduct(product) && product.variants.some((variant) => variant.active)) {
     pages.push({ path: `/product/${encodeURIComponent(product.slug)}`, updated: product.updatedAt, image: publicHttpUrl(imageFor(product), origin) });
   }
   const totalPages = Math.ceil(pages.length / sitemapPageSize);

@@ -110,7 +110,10 @@ import {
   paginatedMovements,
   queryInteger,
   storefrontProductDto,
+  comboOfferProductDto,
+  isPublicStorefrontProduct,
 } from "./admin-products.js";
+import { aggregateInventoryLines, checkoutSelectionLines, isComboOfferProduct } from "./bundle-offers.js";
 
 import {
   integrationDefinitions,
@@ -432,6 +435,7 @@ export async function createApp(overrides?: {
         );
       },
       credentials: true,
+      exposedHeaders: ["X-Cart-Token"],
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     }),
   );
@@ -898,7 +902,7 @@ export async function createApp(overrides?: {
       const { viewedProductIds, cartProductIds, categories, limit } = req.body,
         products = store
           .listProducts()
-          .filter((product) => product.status === "ACTIVE"),
+          .filter(isPublicStorefrontProduct),
         affinity = new Map<string, number>();
       for (const id of [...viewedProductIds, ...cartProductIds]) {
         const product = products.find((candidate) => candidate.id === id || candidate.slug === id);
@@ -1664,7 +1668,7 @@ export async function createApp(overrides?: {
       .listProducts()
       .filter(
         (x) =>
-          x.status === "ACTIVE" &&
+          isPublicStorefrontProduct(x) &&
           (!q ||
             `${x.name} ${x.description} ${x.category}`
               .toLowerCase()
@@ -1683,7 +1687,7 @@ export async function createApp(overrides?: {
 
     const data = store
       .listProducts()
-      .filter((product) => product.status === "ACTIVE")
+      .filter(isPublicStorefrontProduct)
       .map((product) => {
         const name = String(product.name || "").toLowerCase();
         const category = String(product.category || "").toLowerCase();
@@ -1726,7 +1730,7 @@ export async function createApp(overrides?: {
     await refreshCatalog();
     const key = String(req.params.id);
     const product = store.products.get(key) || store.listProducts().find((candidate) => candidate.slug === key);
-    if (!product || product.status !== "ACTIVE")
+    if (!product || !isPublicStorefrontProduct(product))
       throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
     return ok(res, storefrontProductDto(product));
   });
@@ -1769,6 +1773,7 @@ export async function createApp(overrides?: {
         { name: string; slug: string; productCount: number; activeProductCount: number }
       >();
       for (const product of store.listProducts()) {
+        if (isComboOfferProduct(product)) continue;
         const key = product.category.toLowerCase();
         const current = categories.get(key) || {
           name: product.category,
@@ -1798,11 +1803,11 @@ export async function createApp(overrides?: {
     "/api/v1/admin/products/:id",
     auth,
     authorize("products:read"),
-    (req, res) =>
-      ok(
-        res,
-        adminProductDetailDto(store.getProduct(String(req.params.id))),
-      ),
+    (req, res) => {
+      const product = store.getProduct(String(req.params.id));
+      if (isComboOfferProduct(product)) throw new AppError(404, "PRODUCT_NOT_FOUND", "Manage this package under Combo configuration");
+      return ok(res, adminProductDetailDto(product));
+    },
   );
   const customerReturnDto = (item: {
     id: string;
@@ -2064,6 +2069,7 @@ export async function createApp(overrides?: {
     validate(productSchema),
     async (req, res) => {
       const existing = store.getProduct(String(req.params.id));
+      if (isComboOfferProduct(existing)) throw new AppError(404, "PRODUCT_NOT_FOUND", "Manage this package under Combo configuration");
       const usedVariantIds = new Set<string>();
       const variants = req.body.variants.map(
         (entry: Record<string, unknown>) => {
@@ -2164,6 +2170,7 @@ export async function createApp(overrides?: {
     authorize("products:delete"),
     async (req, res) => {
       const existing = store.getProduct(String(req.params.id));
+      if (isComboOfferProduct(existing)) throw new AppError(404, "PRODUCT_NOT_FOUND", "Manage this package under Combo configuration");
       const product = store.deleteProduct(existing.id);
       try {
         await persistence?.archiveProduct(product.id);
@@ -2183,7 +2190,7 @@ export async function createApp(overrides?: {
     res.setHeader("x-cart-token", token);
     return `guest:${token}`;
   };
-  app.use(["/api/v1/combos", "/api/v1/cart/combos"], async (_req, _res, next) => {
+  app.use(["/api/v1/combos", "/api/v1/admin/combos", "/api/v1/cart/combos"], async (_req, _res, next) => {
     await refreshCatalog();
     next();
   });
@@ -2199,9 +2206,9 @@ export async function createApp(overrides?: {
       return ok(
         res,
         [...items].flatMap(([variantId, quantity]) => {
-          const product = store.listProducts().find(candidate => candidate.status === "ACTIVE" && candidate.variants.some(variant => variant.id === variantId && variant.active));
+          const product = store.listProducts().find(candidate => candidate.variants.some(variant => variant.id === variantId) && (isComboOfferProduct(candidate) || candidate.status === "ACTIVE" && candidate.variants.some(variant => variant.id === variantId && variant.active)));
           if (!product) return [];
-          const visible = storefrontProductDto(product);
+          const visible = isComboOfferProduct(product) ? comboOfferProductDto(product, store.listProducts()) : storefrontProductDto(product);
           return [{
             product: visible,
             variant: visible.variants.find(variant => variant.id === variantId),
@@ -2235,12 +2242,11 @@ export async function createApp(overrides?: {
           "PRODUCT_UNAVAILABLE",
           `${product.name} is no longer available`,
         );
-      if (req.body.quantity > variant.stock - variant.reserved)
-        throw new AppError(
-          409,
-          "INSUFFICIENT_STOCK",
-          `Insufficient stock for ${variant.sku}`,
-        );
+      const nextCart = new Map(store.carts.get(key) || []);
+      nextCart.set(variant.id, req.body.quantity);
+      const hasOffer = [...nextCart.keys()].some(id => store.listProducts().some(candidate => isComboOfferProduct(candidate) && candidate.variants.some(option => option.id === id)));
+      if (hasOffer) checkoutSelectionLines([...nextCart].map(([variantId, quantity]) => ({ variantId, quantity })), store.listProducts());
+      else if (req.body.quantity > variant.stock - variant.reserved) throw new AppError(409, "INSUFFICIENT_STOCK", `Insufficient stock for ${variant.sku}`);
       await persistence?.saveCartItem(
         key,
         req.body.variantId,
@@ -2283,18 +2289,10 @@ export async function createApp(overrides?: {
     return ok(res, { productId: id, saved: false }, "Removed from wishlist");
   });
   const couponCartLines = (input: Array<{ variantId: string; quantity: number }>) => {
-    const quantities = new Map<string, number>();
-    for (const line of input) quantities.set(line.variantId, (quantities.get(line.variantId) || 0) + line.quantity);
-    if ([...quantities.values()].some(quantity => quantity > 20))
-      throw new AppError(422, "VARIANT_QUANTITY_LIMIT", "A single product option cannot exceed 20 units");
-    return input.map(line => {
-      const { product, variant } = store.getVariant(line.variantId);
-      if (product.status !== "ACTIVE" || !variant.active)
-        throw new AppError(409, "PRODUCT_UNAVAILABLE", `${product.name} is no longer available`);
-      if (variant.stock - variant.reserved < quantities.get(variant.id)!)
-        throw new AppError(409, "INSUFFICIENT_STOCK", `Insufficient stock for ${variant.sku}`);
-      return { productId: product.id, unitPrice: variant.price, quantity: line.quantity };
-    });
+    if (input.some(line => isComboOfferProduct(store.getVariant(line.variantId).product)))
+      throw new AppError(422, "COUPON_NOT_APPLICABLE", "Fixed-price packages cannot be combined with an offer code");
+    const expanded = checkoutSelectionLines(input, store.listProducts());
+    return expanded.lines.map(line => ({ productId: store.getVariant(line.variantId).product.id, unitPrice: line.unitPrice, quantity: line.quantity }));
   };
   app.post("/api/v1/coupons/validate", optionalAuth, validate(couponValidationSchema), async (req, res) => {
     const code = String(req.body?.code || "").toUpperCase(),
@@ -2361,58 +2359,8 @@ export async function createApp(overrides?: {
     if (isCod && !deliverySettings.codEnabled)
       throw new AppError(409, "COD_DISABLED", "Cash on delivery is currently unavailable. Choose an available online payment method.");
     const paymentProvider = isCod ? null : resolvePaymentProvider(input.paymentProvider);
-    const onlineOfferEligible = paymentProvider instanceof CashfreePaymentProvider || paymentProvider instanceof RazorpayPaymentProvider;
-    const quantities = new Map<string, number>();
-    for (const line of input.lines)
-      quantities.set(
-        line.variantId,
-        (quantities.get(line.variantId) || 0) + line.quantity,
-      );
-    if ([...quantities.values()].some((quantity) => quantity > 20))
-      throw new AppError(
-        422,
-        "VARIANT_QUANTITY_LIMIT",
-        "A single product option cannot exceed 20 units",
-      );
-
-    let subtotal = 0,
-      tax = 0,
-      weight = 0;
-    const lines = input.lines.map((line) => {
-      const { product, variant } = store.getVariant(line.variantId);
-      if (product.status !== "ACTIVE" || !variant.active)
-        throw new AppError(
-          409,
-          "PRODUCT_UNAVAILABLE",
-          `${product.name} is no longer available`,
-        );
-      if (
-        variant.stock - variant.reserved <
-        (quantities.get(variant.id) || line.quantity)
-      )
-        throw new AppError(
-          409,
-          "INSUFFICIENT_STOCK",
-          `Insufficient stock for ${variant.sku}`,
-        );
-      const lineTax =
-        (variant.price * line.quantity * product.taxRate) / 100;
-      subtotal += variant.price * line.quantity;
-      tax += lineTax;
-      weight += variant.weightGrams * line.quantity;
-      return {
-        variantId: variant.id,
-        name: product.name,
-        sku: variant.sku,
-        quantity: line.quantity,
-        unitPrice: variant.price,
-        tax: lineTax,
-        pack: variant.title,
-        hsnCode: product.hsnCode || "",
-        taxRate: product.taxRate,
-      };
-    });
-
+    const { lines, subtotal, tax, weight, containsOffers } = checkoutSelectionLines(input.lines, store.listProducts());
+    const onlineOfferEligible = !containsOffers && (paymentProvider instanceof CashfreePaymentProvider || paymentProvider instanceof RazorpayPaymentProvider);
     const shippingProvider = resolveShippingProvider(undefined, deliverySettings);
     const providerRates = await shippingProvider.provider.rates({
       origin: shippingProvider.origin,
@@ -2473,6 +2421,7 @@ export async function createApp(overrides?: {
       throw new AppError(422, "ORDER_TOTAL_TOO_LOW", "Online payment requires at least ₹1 payable. Remove the coupon or contact the store.");
     return {
       lines,
+      containsOffers,
       coupon,
       provider: shippingProvider.name,
       rates,
@@ -2537,6 +2486,7 @@ export async function createApp(overrides?: {
         catalogueReservationStarted = false,
         accepted = false,
         createdOrderId: string | undefined;
+      let reservedLines: Array<{ variantId: string; quantity: number }> = [];
       try {
         const key = String(req.headers["idempotency-key"] || "");
         if (key.length < 8 || key.length > 100)
@@ -2621,7 +2571,8 @@ export async function createApp(overrides?: {
         pendingCatalogueReservations++;
         catalogueReservationVersion++;
         catalogueReservationStarted = true;
-        store.reserveMany(req.body.lines);
+        reservedLines = lines.map(line => ({ variantId: line.variantId, quantity: line.quantity }));
+        store.reserveMany(reservedLines);
         reserved = true;
         const isCod = req.body.paymentProvider.toLowerCase() === "cod";
         const order = store.createOrder({
@@ -2645,6 +2596,7 @@ export async function createApp(overrides?: {
             )
             .digest("hex"),
           invoiceSnapshot: {
+            ...(quote.containsOffers ? { comboSelections: req.body.lines } : {}),
             invoiceDetails,
             billing: invoiceDetails.billing,
             contact: req.body.contact,
@@ -2734,6 +2686,7 @@ export async function createApp(overrides?: {
         await persistence?.saveOrderAndReservations(
           order,
           {
+            ...(quote.containsOffers ? { comboSelections: req.body.lines } : {}),
             invoiceDetails,
             contact: req.body.contact,
             shipping: {
@@ -2794,7 +2747,7 @@ export async function createApp(overrides?: {
           // COD has already committed its reservation in memory. Restore those
           // units only when checkout failed before durable acceptance.
           if (failedOrder) store.cancelOrderInventory(failedOrder);
-          else if (reserved) store.releaseMany(req.body.lines);
+          else if (reserved) store.releaseMany(reservedLines);
           if (createdOrderId) store.orders.delete(createdOrderId);
         }
         next(e);
@@ -3195,7 +3148,7 @@ export async function createApp(overrides?: {
           "RETURN_NOT_AVAILABLE",
           "Returns are available only after delivery",
         );
-      const selections = req.body.items || order.lines.map((line) => ({
+      const selections = req.body.items || aggregateInventoryLines(order.lines).map((line) => ({
         variantId: line.variantId,
         quantity: line.quantity,
       }));
@@ -3209,7 +3162,7 @@ export async function createApp(overrides?: {
               "Each product variant can be selected only once",
             );
           seen.add(selection.variantId);
-          const line = order.lines.find(
+          const line = aggregateInventoryLines(order.lines).find(
             (candidate) => candidate.variantId === selection.variantId,
           );
           if (!line || selection.quantity > line.quantity)

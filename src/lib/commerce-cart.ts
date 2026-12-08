@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { type Product } from "@/data/commerce";
 import {
   getStoreProductsSnapshot,
+  mapProduct,
   useStoreProducts,
+  type StoreProduct,
 } from "@/lib/store-products";
 import { commerceApi } from "@/lib/commerce-api";
 import { trackCommerceEvent } from "@/lib/analytics";
@@ -19,6 +21,9 @@ export type CartEntry = {
 };
 
 export const commerceCartStorageKey = "avaruchi-cart-v1";
+export const isComboOffer = (product: { specifications?: Record<string, string> }) =>
+  product.specifications?.["Catalog purpose"] === "Combo offer";
+let cartOfferProducts = new Map<string, Product>();
 const key = commerceCartStorageKey;
 const read = (): CartEntry[] => {
   try {
@@ -38,7 +43,11 @@ const writeLocalCart = (entries: SyncedCartEntry[]) => {
 const cartSynchronization = new CartSynchronization({
   read,
   write: writeLocalCart,
-  remote: () => commerceApi("/api/v1/cart"),
+  remote: async () => {
+    const lines = await commerceApi<Array<{ product: StoreProduct; variantId: string; quantity: number }>>("/api/v1/cart");
+    cartOfferProducts = new Map(lines.filter(line => isComboOffer(line.product)).map(({ product }) => [product.id, mapProduct(product, 0)]));
+    return lines;
+  },
   put: (variantId, quantity) => commerceApi("/api/v1/cart/items", { method: "PUT", body: JSON.stringify({ variantId, quantity }) }),
   changed: () => { if (typeof window !== "undefined") window.dispatchEvent(new Event("avaruchi-commerce-cart-state")); },
 });
@@ -140,7 +149,7 @@ export function useCommerceCart() {
     () =>
       items
         .map((entry, index) => {
-          const catalogProduct = products.find(
+          const catalogProduct = cartOfferProducts.get(entry.productId) || products.find(
             (item) => item.id === entry.productId,
           );
           const product = catalogProduct || unavailableProduct(entry.productId);
@@ -225,13 +234,20 @@ export function useCommerceCart() {
   };
   const clear = () => save([]);
   const addCombo = async (comboId: string) => {
-    const result = await cartSynchronization.addCombo(current => commerceApi<ComboCartResponse>(`/api/v1/cart/combos/${encodeURIComponent(comboId)}`, {
-      method: "PUT",
-      body: JSON.stringify({ lines: current.map(item => ({ variantId: item.variantId, quantity: item.quantity })) }),
-    }));
+    const result = await cartSynchronization.addCombo(async current => {
+      const added = await commerceApi<ComboCartResponse>(`/api/v1/cart/combos/${encodeURIComponent(comboId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ lines: current.map(item => ({ variantId: item.variantId, quantity: item.quantity })) }),
+      });
+      if (added.product) cartOfferProducts.set(added.product.id, mapProduct(added.product, 0));
+      return added;
+    });
     if (result.combo.couponOffer) sessionStorage.setItem("avaruchi_commerce_coupon", result.combo.couponOffer.code);
     const catalog = getStoreProductsSnapshot();
-    const analyticsItems = result.combo.components.flatMap(component => {
+    const offer = result.product && cartOfferProducts.get(result.product.id);
+    const offerVariant = offer?.variants?.find(item => item.id === result.combo.offerVariantId);
+    const offerAnalyticsItem = offer && offerVariant && productAnalyticsItem(offer, offerVariant, 1);
+    const analyticsItems = offerAnalyticsItem ? [offerAnalyticsItem] : result.combo.components.flatMap(component => {
       const product = catalog.find(item => item.id === component.productId);
       const variant = product?.variants?.find(item => item.id === component.variantId);
       const item = product && variant && productAnalyticsItem(product, variant, component.quantity);

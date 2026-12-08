@@ -2,6 +2,7 @@ import type { InvoiceAddress, InvoiceDetails } from "./invoice.js";
 import crypto from "node:crypto";
 import { AppError } from "./errors.js";
 import { assertOrderTransition } from "./order-state.js";
+import type { ComboOffer, Selection } from "./bundle-offers.js";
 export type StoredUser = {
   id: string;
   name: string;
@@ -45,6 +46,7 @@ export type StoredProduct = {
   specifications: Record<string, string>;
   seoTitle?: string;
   seoDescription?: string;
+  comboOffer?: ComboOffer;
   media: Array<{ id: string; url: string; alt: string; type: "IMAGE" | "VIDEO"; position: number; variantId?: string }>;
   variants: StoredVariant[];
   createdAt: string;
@@ -121,6 +123,7 @@ export type StoredOrder = {
   shippingSelection?: StoredShippingSelection;
   shipment?: StoredShipment;
   invoiceSnapshot?: {
+    comboSelections?: Selection[];
     contact?: { name?: string; email?: string; phone?: string };
     shipping?: {
       line1?: string;

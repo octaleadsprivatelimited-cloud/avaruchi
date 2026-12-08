@@ -7,7 +7,7 @@ const requireApi = createRequire(new URL('./commerce-api/package.json', import.m
 const serveStatic = requireApi('express').static(fileURLToPath(new URL('./.output/public/', import.meta.url)), { index: false });
 import { prepareHostingerDatabase } from './commerce-api/dist/src/hostinger-startup.js';
 import { createApp } from './commerce-api/dist/bundle/commerce-entry.js';
-import { storefrontProductDto } from './commerce-api/dist/src/admin-products.js';
+import { storefrontProductDto, isPublicStorefrontProduct } from './commerce-api/dist/src/admin-products.js';
 import { buildMerchantFeed, buildRobots, buildSitemap } from './commerce-api/dist/src/catalog-discovery.js';
 import { startNotificationWorker } from './commerce-api/dist/src/notification-worker.js';
 import { baseSecurityHeaders } from './commerce-api/dist/src/http-security.js';
@@ -100,7 +100,7 @@ await prepareHostingerDatabase();
 const { app, config, store, persistence, readStorefront, refreshCatalog } = await createApp();
 const readProducts = async () => {
   await refreshCatalog();
-  return store.listProducts().filter(product => product.status === 'ACTIVE').map(storefrontProductDto);
+  return store.listProducts().filter(isPublicStorefrontProduct).map(storefrontProductDto);
 };
 globalThis[Symbol.for('avaruchi.publicStorefrontReader')] = readStorefront;
 globalThis[Symbol.for('avaruchi.publicCatalogReader')] = readProducts;

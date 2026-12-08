@@ -18,7 +18,7 @@ import { trackCommerceEvent } from "@/lib/analytics";
 import { analyticsItemsForCart, analyticsPurchase, commerceAmount, discountedCommerceItems, purchaseIsConfirmed, type AnalyticsOrder } from "@/lib/commerce-analytics";
 import { useCommerceImpression } from "@/lib/commerce-analytics-hooks";
 import { money } from "@/data/commerce";
-import { useCommerceCart } from "@/lib/commerce-cart";
+import { isComboOffer, useCommerceCart } from "@/lib/commerce-cart";
 import { commerceApi, CommerceApiError, saveAccessToken } from "@/lib/commerce-api";
 import { canAutofillDelivery, checkoutAutofill, checkoutMobileInput, defaultCheckoutAddress, deliveryFields, fillUntouchedFields, type CheckoutAddress, type CheckoutContact, type CheckoutProfile, type SavedCheckoutAddress } from "@/lib/checkout-autofill";
 import { prepareFirebaseAuth, firebaseGoogleCredential, firebaseAuthMessage } from "@/lib/firebase-auth";
@@ -155,6 +155,7 @@ function CouponEntry({ coupon }: { coupon: ReturnType<typeof useCoupon> }) {
 }
 export function CartPage() {
   const cart = useCommerceCart();
+  const hasComboOffer = cart.lines.some(line => isComboOffer(line.product));
   useCommerceImpression("view_cart", analyticsItemsForCart(cart.lines));
   const storefront = useStorefrontConfig();
   const coupon = useCoupon(cart.lines);
@@ -241,7 +242,7 @@ export function CartPage() {
             <aside className="order-summary">
               <h2>Order summary</h2>
               <div>
-                <span>Subtotal before GST</span>
+                <span>{hasComboOffer ? "Items subtotal" : "Subtotal before GST"}</span>
                 <b>{money(cart.subtotal)}</b>
               </div>
               <div>
@@ -254,12 +255,12 @@ export function CartPage() {
               </div>
               <div>
                 <span>Estimated GST</span>
-                <b>Calculated at checkout</b>
+                <b>{hasComboOffer ? "Combo GST included. Other GST at checkout." : "Calculated at checkout"}</b>
               </div>
               {coupon.applied&&<div className="coupon-saving"><span>Coupon {coupon.applied.code}</span><b>−{money(coupon.applied.discount)}</b></div>}
               <hr />
               <div className="summary-total">
-                <span>Estimated total before GST</span>
+                <span>{hasComboOffer ? "Estimated total" : "Estimated total before GST"}</span>
                 <b>{money(estimatedTotal)}</b>
               </div>
               <CouponEntry coupon={coupon} />
@@ -1042,7 +1043,7 @@ export function CheckoutPage() {
           ))}
           <hr />
           <p>
-            <span>Subtotal before GST</span>
+            <span>{!quote && cart.lines.some(line => isComboOffer(line.product)) ? "Items subtotal" : "Subtotal before GST"}</span>
             <b>{money(subtotal)}</b>
           </p>
           <p>

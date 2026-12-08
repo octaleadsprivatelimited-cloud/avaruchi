@@ -49,7 +49,7 @@ The backend catalog is the source of products and prices. The reference site's d
 
 ## Combo packages
 
-Admin → Combos groups packs from at least two existing products into a named package. Save a draft, publish it on `/combos`, or archive it when it is no longer offered. Package totals and availability come from the current component prices and stock; creating a package does not change either. An optional existing coupon is checked using the normal cart and checkout eligibility rules.
+Admin → Combos groups packs from at least two existing products into a named package. Add a package image and an optional GST-inclusive fixed price, then save a draft or publish it on `/combos`. Availability comes from the stock of the included packs. Packages using the current product prices can have an existing coupon, which checkout validates.
 
 Adding a package puts its component packs into the bag together. They remain individual order and inventory items, using the existing checkout, payment, cancellation and notification flows. No packages or discounts are published automatically.
 

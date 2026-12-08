@@ -1,5 +1,8 @@
 import { AppError } from "./errors.js";
 import type { StoredProduct, StoredVariant } from "./store.js";
+import { comboOfferAvailable, isComboOfferProduct } from "./bundle-offers.js";
+
+export const isPublicStorefrontProduct = (product: StoredProduct) => product.status === "ACTIVE" && !isComboOfferProduct(product);
 
 export type AdminProductQuery = {
   search?: string;
@@ -169,6 +172,15 @@ export function storefrontProductDto(product: StoredProduct) {
   };
 }
 
+/** Native cart-only projection. A backing SKU never has an independent stock pool. */
+export function comboOfferProductDto(product: StoredProduct, products: StoredProduct[]) {
+  const available = comboOfferAvailable(product, products);
+  return storefrontProductDto({
+    ...product, category: "Combos", specifications: { ...product.specifications, "Catalog purpose": "Combo offer" },
+    variants: product.variants.map(variant => ({ ...variant, active: true, stock: variant.active && product.status === "ACTIVE" ? available : 0, reserved: 0 })),
+  });
+}
+
 export function listAdminProducts(
   products: StoredProduct[],
   query: AdminProductQuery,
@@ -176,6 +188,7 @@ export function listAdminProducts(
   const search = query.search?.trim().toLowerCase() || "";
   const category = query.category?.trim().toLowerCase() || "";
   const searched = products.filter((product) => {
+    if (isComboOfferProduct(product)) return false;
     const haystack = [
       product.name,
       product.slug,
@@ -227,7 +240,7 @@ export function listAdminInventory(
 ) {
   const search = query.search?.trim().toLowerCase() || "";
   const items = products
-    .filter((product) => !query.productId || product.id === query.productId)
+    .filter((product) => !isComboOfferProduct(product) && (!query.productId || product.id === query.productId))
     .flatMap((product) =>
       product.variants.map((variant) => ({
         productId: product.id,

@@ -267,7 +267,7 @@ export function AdminProductsWorkspace() {
         <div><p className="portal-eyebrow">Catalog</p><h2>Products</h2><span>Manage products, options, variants, pricing, media and availability.</span></div>
         <button className="primary" type="button" onClick={() => setEditingId("new")}><Plus /> Add product</button>
       </div>
-      <section className="panel catalog-combo-entry" aria-label="Combo product configuration"><Package /><div><h3>Sell products together as a combo</h3><p>Choose existing product packs, set the quantity of each, and publish a package with an optional offer code.</p></div><Link to="/admin/combos">Configure combos <ChevronRight size={18} /></Link></section>
+      <section className="panel catalog-combo-entry" aria-label="Combo packages"><Package /><div><h3>Combo packages</h3><p>Group existing packs and set a package image and price.</p></div><Link to="/admin/combos">Manage combos <ChevronRight size={18} /></Link></section>
       <CatalogCsvImport onComplete={() => { notifyStoreCatalogChanged(); void load(); }} />
       <div className="catalog-summary">
         <article className="panel"><Package /><span><small>All products</small><b>{response.pagination.total}</b></span></article>

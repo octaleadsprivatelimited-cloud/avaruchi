@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 import { AppError } from "./errors.js";
 import { assertComboCartBaseline } from "./combo-packages.js";
+import { aggregateInventoryLines, comboOfferFromMetadata, validateFixedOfferOrder } from "./bundle-offers.js";
 import { couponBenefit } from "./coupon-policy.js";
 import { googleAccountRole, isStoreAdminEmail } from "./auth-policy.js";
 import type {
@@ -178,6 +179,13 @@ export class PrismaPersistence {
     })));
   }
 
+  async saveComboOffers(key: string, value: Prisma.InputJsonValue, products: StoredProduct[]) {
+    await this.db.$transaction(async tx => {
+      for (const product of products) await this.saveProduct(product, tx);
+      await tx.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
+    });
+  }
+
   async listSettings<T>(prefix: string) {
     const settings = await this.db.setting.findMany({ where: { key: { startsWith: prefix } } });
     return settings.map(setting => ({ key: setting.key, value: setting.value as T }));
@@ -275,6 +283,7 @@ export class PrismaPersistence {
         specifications: product.specifications as Record<string, string>,
         seoTitle: product.seoTitle || undefined,
         seoDescription: product.seoDescription || undefined,
+        comboOffer: comboOfferFromMetadata(product.metadata),
         media: product.media.map((item) => ({
           id: item.id,
           url: item.url,
@@ -398,6 +407,7 @@ export class PrismaPersistence {
         specifications: product.specifications as Record<string, string>,
         seoTitle: product.seoTitle || undefined,
         seoDescription: product.seoDescription || undefined,
+        comboOffer: comboOfferFromMetadata(product.metadata),
         media: product.media.map((item) => ({
           id: item.id,
           url: item.url,
@@ -826,8 +836,9 @@ export class PrismaPersistence {
     return changed.count === 1;
   }
 
-  async saveProduct(product: StoredProduct) {
-    const category = await this.db.category.upsert({
+  async saveProduct(product: StoredProduct, transaction?: Prisma.TransactionClient) {
+    const catalogDb = transaction || this.db;
+    const category = await catalogDb.category.upsert({
       where: {
         slug: product.category.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       },
@@ -838,7 +849,7 @@ export class PrismaPersistence {
       },
     });
     const brand = product.brand
-      ? await this.db.brand.upsert({
+      ? await catalogDb.brand.upsert({
           where: {
             slug: product.brand.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
           },
@@ -850,7 +861,7 @@ export class PrismaPersistence {
         })
       : undefined;
     try {
-      await this.db.$transaction(async (tx) => {
+      const save = async (tx: Prisma.TransactionClient) => {
       await tx.product.upsert({
         where: { id: product.id },
         update: {
@@ -865,6 +876,7 @@ export class PrismaPersistence {
           specifications: product.specifications,
           seoTitle: product.seoTitle,
           seoDescription: product.seoDescription,
+          ...(product.comboOffer ? { metadata: { comboOffer: product.comboOffer } } : {}),
           deletedAt: null,
         },
         create: {
@@ -880,6 +892,7 @@ export class PrismaPersistence {
           specifications: product.specifications,
           seoTitle: product.seoTitle,
           seoDescription: product.seoDescription,
+          ...(product.comboOffer ? { metadata: { comboOffer: product.comboOffer } } : {}),
         },
       });
       const variantIds = product.variants.map((variant) => variant.id);
@@ -970,7 +983,9 @@ export class PrismaPersistence {
           });
         }
       }
-      });
+      };
+      if (transaction) await save(transaction);
+      else await this.db.$transaction(save);
     } catch (error) {
       if ((error as { code?: string }).code !== "P2002") throw error;
       const target = JSON.stringify(
@@ -2386,7 +2401,7 @@ export class PrismaPersistence {
           where: { orderId },
           select: { variantId: true, quantity: true, sku: true },
         });
-        for (const item of items) {
+        for (const item of aggregateInventoryLines(items)) {
           const inventory = await tx.inventory.findUnique({ where: { variantId: item.variantId } });
           if (!inventory)
             throw new AppError(409, "INVENTORY_NOT_FOUND", `Inventory is missing for ${item.sku}`);
@@ -2640,7 +2655,7 @@ export class PrismaPersistence {
                 where: { orderId: input.orderId },
                 select: { variantId: true, quantity: true, sku: true },
               });
-              for (const item of items) {
+              for (const item of aggregateInventoryLines(items)) {
                 const inventory = await tx.inventory.findUnique({ where: { variantId: item.variantId } });
                 if (!inventory)
                   throw new AppError(409, "INVENTORY_NOT_FOUND", `Inventory is missing for ${item.sku}`);
@@ -2806,12 +2821,12 @@ export class PrismaPersistence {
           "RETURN_ALREADY_EXISTS",
           "A return is already active for this order",
         );
-      const requested = input.items || order.items.map((item) => ({
+      const requested = input.items || aggregateInventoryLines(order.items).map((item) => ({
         variantId: item.variantId,
         quantity: item.quantity,
       }));
       const seen = new Set<string>();
-      const selected = requested.map((selection) => {
+      const selected = requested.flatMap((selection) => {
         if (seen.has(selection.variantId))
           throw new AppError(
             400,
@@ -2819,16 +2834,15 @@ export class PrismaPersistence {
             "Each product variant can be selected only once",
           );
         seen.add(selection.variantId);
-        const orderItem = order.items.find(
-          (item) => item.variantId === selection.variantId,
-        );
-        if (!orderItem || selection.quantity > orderItem.quantity)
-          throw new AppError(
-            422,
-            "INVALID_RETURN_QUANTITY",
-            "Return quantity exceeds the purchased quantity",
-          );
-        return { orderItemId: orderItem.id, quantity: selection.quantity };
+        const matches = order.items.filter(item => item.variantId === selection.variantId);
+        if (!matches.length || selection.quantity > matches.reduce((sum, item) => sum + item.quantity, 0))
+          throw new AppError(422, "INVALID_RETURN_QUANTITY", "Return quantity exceeds the purchased quantity");
+        let remaining = selection.quantity;
+        return matches.flatMap(item => {
+          const quantity = Math.min(item.quantity, remaining);
+          remaining -= quantity;
+          return quantity > 0 ? [{ orderItemId: item.id, quantity }] : [];
+        });
       });
       const created = await tx.returnRequest.create({
         data: {
@@ -3164,7 +3178,7 @@ export class PrismaPersistence {
           : { count: 0 };
         if (changed.count === 1) {
           const items = await tx.orderItem.findMany({ where: { orderId: payment.orderId } });
-          for (const item of items) {
+          for (const item of aggregateInventoryLines(items)) {
             const inventory = await tx.inventory.findUniqueOrThrow({ where: { variantId: item.variantId } });
             const released = await tx.$executeRaw`UPDATE \`Inventory\` SET \`reserved\` = \`reserved\` - ${item.quantity}, \`version\` = \`version\` + 1 WHERE \`variantId\` = ${item.variantId} AND \`reserved\` >= ${item.quantity}`;
             if (released !== 1) throw new AppError(409, "INVENTORY_STATE_CONFLICT", "The unpaid stock reservation could not be released");
@@ -3258,7 +3272,7 @@ export class PrismaPersistence {
         const items = await tx.orderItem.findMany({ where: { orderId: payment.orderId } });
         const changed = await tx.order.updateMany({ where: { id: payment.orderId, status: payment.order.status }, data: { status: "PAID" } });
         if (changed.count !== 1) throw new AppError(409, "STALE_ORDER_STATE", "Order changed during payment verification");
-        for (const item of items) {
+        for (const item of aggregateInventoryLines(items)) {
           if (payment.order.status === "FAILED") {
             const reserved = await tx.$executeRaw`UPDATE \`Inventory\` SET \`reserved\` = \`reserved\` + ${item.quantity}, \`version\` = \`version\` + 1 WHERE \`variantId\` = ${item.variantId} AND \`onHand\` - \`reserved\` >= ${item.quantity}`;
             if (reserved !== 1) throw new AppError(409, "INVENTORY_CONFLICT", "Payment was received after stock was released. Contact the store for fulfilment or a refund.");
@@ -3708,7 +3722,8 @@ export class PrismaPersistence {
   ) {
     await this.db.$transaction(
       async (tx) => {
-        const variantIds = [...new Set(order.lines.map(line => line.variantId))].sort();
+        const sourceSelections = order.invoiceSnapshot?.comboSelections;
+        const variantIds = [...new Set([...order.lines.map(line => line.variantId), ...(sourceSelections || []).map(line => line.variantId)])].sort();
         // A locking current read prevents another worker's catalogue edit from
         // changing availability/pricing between this check and the reservation.
         // LOCK IN SHARE MODE is supported by MySQL and MariaDB; unlike exclusive
@@ -3716,15 +3731,37 @@ export class PrismaPersistence {
         const variants = variantIds.length ? await tx.$queryRaw<Array<{
           id: string; productId: string; active: boolean | number; price: Prisma.Decimal;
           status: string; deletedAt: Date | null; taxRate: Prisma.Decimal;
+          productName: string; slug: string; description: string; specifications: unknown; metadata: unknown; hsnCode: string | null;
+          sku: string; title: string; weightGrams: number; mrp: Prisma.Decimal;
         }>>(Prisma.sql`
           SELECT v.\`id\`, v.\`productId\`, v.\`active\`, v.\`price\`,
-                 p.\`status\`, p.\`deletedAt\`, p.\`taxRate\`
+                 p.\`status\`, p.\`deletedAt\`, p.\`taxRate\`, p.\`name\` AS productName, p.\`slug\`, p.\`description\`, p.\`specifications\`, p.\`metadata\`, p.\`hsnCode\`,
+                 v.\`sku\`, v.\`title\`, v.\`weightGrams\`, v.\`mrp\`
           FROM \`ProductVariant\` v INNER JOIN \`Product\` p ON p.\`id\` = v.\`productId\`
           WHERE v.\`id\` IN (${Prisma.join(variantIds)})
           ORDER BY v.\`id\` LOCK IN SHARE MODE
         `) : [];
         const currentByVariant = new Map(variants.map(variant => [variant.id, variant]));
         const quotedRates = new Map(order.invoiceSnapshot?.invoiceDetails?.lines.map(line => [line.variantId, line.taxRate]) || []);
+        if (sourceSelections) {
+          const currentProducts = new Map<string, StoredProduct>();
+          for (const row of variants) {
+            const product = currentProducts.get(row.productId) || {
+              id: row.productId, name: row.productName, slug: row.slug, description: row.description, category: "",
+              status: row.deletedAt ? "ARCHIVED" : row.status as StoredProduct["status"], taxRate: number(row.taxRate), hsnCode: row.hsnCode || undefined,
+              specifications: typeof row.specifications === "string" ? JSON.parse(row.specifications) as Record<string, string> : row.specifications as Record<string, string>,
+              comboOffer: comboOfferFromMetadata(row.metadata), media: [], variants: [], createdAt: "", updatedAt: "",
+            };
+            product.variants.push({ id: row.id, sku: row.sku, title: row.title, active: Boolean(row.active), price: number(row.price), mrp: number(row.mrp), stock: 0, reserved: 0, attributes: {}, weightGrams: row.weightGrams });
+            currentProducts.set(product.id, product);
+          }
+          validateFixedOfferOrder(sourceSelections, [...currentProducts.values()], order.lines);
+          for (const line of order.lines) {
+            const rate = quotedRates.get(line.variantId);
+            if (rate !== undefined && Math.abs(rate - number(currentByVariant.get(line.variantId)!.taxRate)) > 0.000001)
+              throw new AppError(409, "CHECKOUT_PRICE_CHANGED", "A product tax rate changed. Review the updated package total before placing the order.");
+          }
+        } else {
         for (const line of order.lines) {
           const current = currentByVariant.get(line.variantId);
           if (!current || !current.active || current.status !== "ACTIVE" || current.deletedAt)
@@ -3736,6 +3773,7 @@ export class PrismaPersistence {
               Math.round(line.tax * 100) !== expectedTaxCents ||
               (quotedTaxRate !== undefined && Math.abs(quotedTaxRate - taxRate) > 0.000001))
             throw new AppError(409, "CHECKOUT_PRICE_CHANGED", "Product pricing changed. Review the updated total before placing your order.");
+        }
         }
         const coupon = couponCode
           ? await tx.coupon.findUnique({
@@ -3777,7 +3815,7 @@ export class PrismaPersistence {
               );
           }
         }
-        for (const line of order.lines) {
+        for (const line of aggregateInventoryLines(order.lines)) {
           const changed =
             await tx.$executeRaw`UPDATE \`Inventory\` SET \`reserved\` = \`reserved\` + ${line.quantity}, \`version\` = \`version\` + 1 WHERE \`variantId\` = ${line.variantId} AND \`onHand\` - \`reserved\` >= ${line.quantity}`;
           if (changed !== 1)
