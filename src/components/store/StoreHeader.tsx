@@ -361,7 +361,6 @@ export function StoreFooter() {
           <a href="/our-story#product-information">Product information</a>
           <Link to="/shop">Shop all products</Link>
           <Link to="/combos">Shop combos</Link>
-          <Link to="/journal">Pairing notes</Link>
           <Link to="/wishlist">Saved flavours</Link>
         </div>
         <div className="footer-links">

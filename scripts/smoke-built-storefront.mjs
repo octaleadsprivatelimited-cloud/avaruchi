@@ -68,10 +68,11 @@ try {
   assert.ok(!home.body.includes('class="announcement"'), 'the top announcement bar is removed');
   assert.ok(home.body.includes('contact@aavaruchi.in') && !home.body.includes('tel:') && !home.body.includes('wa.me/'), 'public contact uses email without phone links');
   assert.ok(!home.body.match(/<footer\b[\s\S]*?<\/footer>/)?.[0].includes('href="/track"'), 'order tracking is omitted from the footer');
+  assert.ok(!home.body.match(/<footer\b[\s\S]*?<\/footer>/)?.[0].includes('href="/journal"'), 'pairing notes are omitted from the footer');
   assert.ok((await request('/our-story')).body.includes('PRODUCT INFORMATION'), 'publish the supplied product information with the brand story');
   assert.ok(!(await request('/our-story')).body.includes('OUR STORY'), 'remove the old eyebrow without removing the story');
   assert.ok(home.body.includes('Our collection is coming together.'), 'an empty backend must stay empty in the new UI');
-  assert.ok(home.body.includes('₹62 delivery') && home.body.includes('₹800'), 'SSR must use saved delivery prices before hydration');
+  assert.doesNotMatch(home.body, /₹62 delivery|Free delivery on ₹800/, 'omit delivery pricing from the homepage');
   storefrontSettings = { ...storefrontSettings, heroImageUrl: '/uploads/admin-hero.png', heroImageAlt: 'Pickles selected by the store administrator' };
   const customHero = await request('/');
   assert.ok(customHero.body.includes('src="/uploads/admin-hero.png"') && customHero.body.includes('alt="Pickles selected by the store administrator"'), 'SSR must render the published hero image and description');

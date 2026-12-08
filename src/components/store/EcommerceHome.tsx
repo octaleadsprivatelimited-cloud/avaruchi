@@ -2,7 +2,6 @@ import { Link } from "@/lib/navigation";
 import { useInitialCatalog } from "@/lib/store-data";
 import { useStoreProducts } from "@/lib/store-products";
 import { useStorefrontConfig } from "@/lib/storefront-config";
-import { deliveryAnnouncement } from "@/lib/delivery-policy";
 import { useCommerceImpression } from "@/lib/commerce-analytics-hooks";
 import { analyticsItemsForProducts } from "@/lib/commerce-analytics";
 import { CampaignSlot } from "@/lib/promotions";
@@ -51,9 +50,6 @@ export function EcommerceHome() {
               Warm rice, a crisp dosa, a comforting bowl of dal. There is always
               room for a little pickle.
             </p>
-            {store.manualDeliveryEnabled && (
-              <strong>{deliveryAnnouncement(store)}.</strong>
-            )}
           </div>
         </Reveal>
         {catalogCategoryTree(products).map(category => <CollectionRow key={category.path} title={category.name} category={category.path} products={collectionProducts(category.path)} />)}
@@ -64,7 +60,7 @@ export function EcommerceHome() {
             <article><h3>Traditional Andhra recipes</h3><p>Family recipes passed down through generations, with the familiar flavours of home.</p></article>
             <article><h3>Prepared in small batches</h3><p>Homemade preparation with carefully selected ingredients and care in every batch.</p></article>
             <article><h3>A pack that suits your table</h3><p>See the available pack sizes, prices and stock on each product before you choose.</p></article>
-            <article><h3>From Hyderabad, across India</h3><p>{store.manualDeliveryEnabled ? `${deliveryAnnouncement(store)}. ` : ""}Dispatch generally takes around 3 days, with delivery typically 4–5 days from your order.</p></article>
+            <article><h3>From Hyderabad, across India</h3><p>Dispatch generally takes around 3 days, with delivery typically 4–5 days from your order.</p></article>
           </div>
         </Reveal>
         <Reveal as="section" className="reference-story wrap">
