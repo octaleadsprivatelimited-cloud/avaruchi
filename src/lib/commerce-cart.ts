@@ -262,6 +262,7 @@ export function useCommerceCart() {
   );
 
   return {
+    products,
     items,
     lines,
     count: countEntries(items),

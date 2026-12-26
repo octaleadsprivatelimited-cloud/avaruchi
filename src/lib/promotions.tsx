@@ -1,6 +1,6 @@
 import { ReferenceProductCard } from "@/components/store/ReferencePrimitives";
 import type { Product } from "@/data/commerce";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "@/lib/navigation";
 import { X } from "lucide-react";
 import { commerceApi } from "./commerce-api";
@@ -114,12 +114,40 @@ export function CampaignSlot({ placement }: { placement: Banner["placement"] }) 
   return <>{(placement === "HOME_HERO" ? banners.slice(0, 1) : banners).map(item => <CampaignBanner item={item} modal={placement === "HOME_HERO"} key={item.id} />)}</>;
 }
 export function recordProductSignal(productId:string,category:string){try{const ids=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]") as string[],cats=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]") as string[];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify([productId,...ids.filter(x=>x!==productId)].slice(0,30)));localStorage.setItem("avaruchi-commerce-viewed-categories",JSON.stringify([category,...cats].slice(0,30)))}catch{/* Browsing signals are optional when storage is unavailable. */}}
-export function useRecommendations(limit=4){const [items,setItems]=useState<Array<{product:{id:string};reason:string}>>([]);useEffect(()=>{let viewedProductIds:string[]=[],categories:string[]=[];try{viewedProductIds=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]");const current=window.location.pathname.match(/^\/product\/(.+)$/)?.[1];if(current&&!viewedProductIds.includes(current)){viewedProductIds=[current,...viewedProductIds];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify(viewedProductIds.slice(0,30)))}categories=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]")}catch{/* Recommendations continue without local browsing history. */}commerceApi<typeof items>("/api/v1/storefront/recommendations",{method:"POST",body:JSON.stringify({viewedProductIds,cartProductIds:[],categories,limit})}).then(setItems).catch(()=>undefined)},[limit]);return useMemo(()=>items,[items])}
+export function useRecommendations(limit = 4, cartProductIds: string[] = []) {
+  const [items, setItems] = useState<Array<{ product: { id: string }; reason: string }>>([]);
+  // Only refresh when products change, not on quantity adjustments or unrelated renders.
+  const cartKey = JSON.stringify([...new Set(cartProductIds)].sort().slice(0, 30));
+  useEffect(() => {
+    let active = true;
+    let viewedProductIds: string[] = [];
+    let categories: string[] = [];
+    try {
+      viewedProductIds = JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products") || "[]");
+      const current = window.location.pathname.match(/^\/product\/(.+)$/)?.[1];
+      if (current && !viewedProductIds.includes(current)) {
+        viewedProductIds = [current, ...viewedProductIds].slice(0, 30);
+        localStorage.setItem("avaruchi-commerce-viewed-products", JSON.stringify(viewedProductIds));
+      }
+      categories = JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories") || "[]");
+    } catch { /* Browsing history is optional. */ }
+    commerceApi<typeof items>("/api/v1/storefront/recommendations", {
+      method: "POST",
+      body: JSON.stringify({ viewedProductIds, cartProductIds: JSON.parse(cartKey), categories, limit }),
+    }).then(result => { if (active) setItems(result); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [limit, cartKey]);
+  return items;
+}
 
-export function PersonalizedRecommendations({ products }: { products: Product[] }) {
-  const items = useRecommendations(4);
+export function PersonalizedRecommendations({ products, cartProductIds = [] }: {
+  products: Product[];
+  cartProductIds?: string[];
+}) {
+  const items = useRecommendations(4, cartProductIds);
   // Match the live catalog used by the cart, including current pack availability.
   const cards = items.flatMap(({ product, reason }, index) => {
+    if (cartProductIds.includes(product.id)) return [];
     const current = products.find(item => item.id === product.id);
     return current ? [
       <ReferenceProductCard key={current.id} product={current} index={index} reason={reason} />,

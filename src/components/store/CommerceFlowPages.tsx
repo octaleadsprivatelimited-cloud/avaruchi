@@ -1,3 +1,4 @@
+import { PersonalizedRecommendations } from "@/lib/promotions";
 import { Link, useNavigate } from "@/lib/navigation";
 import { loadPortalSession } from "@/lib/portal-auth";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -280,7 +281,10 @@ export function CartPage() {
           </div>
         )}
       </main>
-      <Toaster richColors />
+      <PersonalizedRecommendations
+        products={cart.products}
+        cartProductIds={cart.items.map(item => item.productId)}
+      />
     </StorePage>
   );
 }
