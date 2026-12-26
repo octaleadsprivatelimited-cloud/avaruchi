@@ -1234,7 +1234,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
 
         <div className="admin-order-layout">
           <div className="admin-order-list-column">
-            <div className="admin-order-list" aria-label="Order list" aria-busy={loading}>
+            <div className="admin-order-list" role="region" tabIndex={0} aria-label="Order list" aria-busy={loading}>
               {orders.length ? orders.map((order, index) => {
                 const day = orderDay(order.createdAt);
                 const showDay = !index || day !== orderDay(orders[index - 1].createdAt);
@@ -1292,6 +1292,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
 
           {selectedOrder ? (
             <AdminOrderDetail
+              key={selectedOrder.id}
               order={selectedOrder}
               busyAction={busyAction}
               actionError={actionError}
@@ -1399,7 +1400,7 @@ function AdminOrderDetail({
   ].sort((left, right) => new Date(left.at || 0).getTime() - new Date(right.at || 0).getTime());
 
   return (
-    <article className="admin-order-detail">
+    <article className="admin-order-detail" aria-label="Order details" tabIndex={0}>
       <header>
         <div>
           <p className="portal-eyebrow">Order detail</p>
