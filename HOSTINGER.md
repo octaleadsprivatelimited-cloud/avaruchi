@@ -64,3 +64,7 @@ Google Search Console uses the `sc-domain:aavaruchi.in` property under the busin
 Run `pnpm verify` and `pnpm verify:db` before uploading a release. These commands check lint, types, API tests, production builds, public assets and compiled startup/rendering behavior. GitHub Actions validates `main` and pull requests using an isolated MySQL service. Hostinger's GitHub connection deploys the full application from `main`.
 
 After deployment, verify `/ready`, the home/shop/product pages, Google sign-in, cart/checkout, uploads, `/sitemap.xml`, `/robots.txt` and `/merchant-feed.xml`. Confirm the hosting deployment uses the intended release files. Keep database/uploads backups and preserve compatible schema migrations when rolling back application code.
+
+### U.S. delivery notice
+Keep Hostinger CDN enabled. The notice uses the last X-Forwarded-For address or X-Real-IP from HCDN, never a browser time zone. Use for messaging only. The response is private and uncached. No address is sent to a geolocation service.
+Refresh server/dbip-country-lite.mmdb.gz monthly from https://db-ip.com/db/download/ip-to-country-lite and run pnpm verify before release. Current unmodified snapshot is December 2026, IP Geolocation by DB-IP (https://db-ip.com/), licensed under https://creativecommons.org/licenses/by/4.0/.

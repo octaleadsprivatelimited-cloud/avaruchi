@@ -48,10 +48,19 @@ try {
       await delay(25);
     }
   }
-  for (const [country, us] of [['US', true], ['IN', false], ['XX', null], ['', null]]) {
-    const region = await fetch(`http://127.0.0.1:${port}/delivery-region`, {
-      headers: country ? { 'cf-ipcountry': country } : {},
-    });
+  for (const [headers, us] of [
+    [{ 'x-forwarded-for': '8.8.8.8' }, true],
+    [{ 'x-forwarded-for': '2600:1f18::1' }, true],
+    [{ 'x-real-ip': '::ffff:8.8.8.8' }, true],
+    [{ 'x-forwarded-for': '2405:201:4000::1' }, false],
+    [{ 'x-forwarded-for': '8.8.8.8, 49.37.0.1', 'cf-ipcountry': 'US' }, false],
+    [{ 'x-forwarded-for': '49.37.0.1, 8.8.8.8' }, true],
+    [{ 'cf-ipcountry': 'US', 'x-country-code': 'US' }, null],
+    [{ 'x-forwarded-for': 'invalid' }, null],
+    [{ 'x-forwarded-for': '10.0.0.1' }, null],
+    [{}, null],
+  ]) {
+    const region = await fetch(`http://127.0.0.1:${port}/delivery-region`, { headers });
     assert.match(region.headers.get('cache-control'), /no-store/);
     assert.deepEqual(await region.json(), { us });
   }

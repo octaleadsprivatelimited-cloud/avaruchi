@@ -3,24 +3,17 @@ import { useLocation } from "react-router";
 import "./delivery-notice.css";
 
 const seenKey = "aavaruchi.us-delivery.v1";
-const usZones = new Set([
-  "Pacific/Honolulu", "America/Adak", "America/Anchorage", "America/Boise",
-  "America/Chicago", "America/Denver", "America/Detroit", "America/Indianapolis",
-  "America/Juneau", "America/Kentucky/Louisville", "America/Kentucky/Monticello",
-  "America/Los_Angeles", "America/Louisville", "America/Menominee", "America/Metlakatla",
-  "America/New_York", "America/Nome", "America/Phoenix", "America/Sitka", "America/Yakutat",
-]);
 
 async function isUSVisitor() {
   try {
-    const response = await fetch("/delivery-region", { signal: AbortSignal.timeout(3500) });
-    if (response.ok) {
-      const { us } = await response.json();
-      if (typeof us === "boolean") return us;
-    }
-  } catch { /* Some hosts do not supply a country hint. */ }
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-  return usZones.has(zone) || /^America\/(Indiana|North_Dakota)\//.test(zone);
+    const response = await fetch("/delivery-region", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok && (await response.json()).us === true;
+  } catch {
+    return false;
+  }
 }
 
 export function DeliveryNotice() {

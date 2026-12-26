@@ -391,6 +391,7 @@ export function StoreFooter() {
           © {new Date().getFullYear()} {store.legalName || BRAND.legalName}.
           Aavaruchi.
         </span>
+        <small><a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></small>
         <span className="developer-credit">
           Developed by{" "}
           <a href="https://www.octaleads.com/" target="_blank" rel="noopener noreferrer">

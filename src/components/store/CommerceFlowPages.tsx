@@ -1074,6 +1074,7 @@ export function CheckoutPage() {
             <span>{quote ? "Total" : "Items total"}</span>
             <b>{money(total)}</b>
           </p>
+        <small><a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></small>
         </aside>
       </main>
     </div>
