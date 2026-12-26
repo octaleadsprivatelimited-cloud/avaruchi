@@ -276,6 +276,7 @@ function Orders({ rows, onViewAll }: { rows: AdminOrderDTO[]; onViewAll: () => v
 }
 
 function WhiteLabelSettings() {
+  const [section, setSection] = useState("Contacts");
   const [form, setForm] = useState<StorefrontConfig>(defaultStorefrontConfig);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -318,7 +319,8 @@ function WhiteLabelSettings() {
     const snapshot = formRef.current;
     if (invalidContacts(snapshot)) {
       toast.error("Check the email, phone and WhatsApp fields in Public contact options.");
-      document.getElementById("public-contacts")?.scrollIntoView();
+      setSection("Contacts");
+      requestAnimationFrame(() => document.getElementById("public-contacts")?.scrollIntoView());
       return;
     }
     const submittedVersion = editVersionRef.current;
@@ -403,7 +405,16 @@ function WhiteLabelSettings() {
 
   return (
     <>
+      <div className="settings-sections" role="group" aria-label="Settings section">
+        {["Contacts", "Delivery", "Payments", "Branding", "Invoices"].map(name =>
+          <button key={name} type="button" aria-pressed={section === name} onClick={() => setSection(name)}>{name}</button>
+        )}
+      </div>
+      {error && section !== "Branding" && <p className="settings-error" role="alert">{error}</p>}
+      <div hidden={section !== "Contacts"}>
       <ContactSettingsForm form={form} onChange={updateForm} saving={saving} onSave={() => void save("Public contact options updated")} />
+      </div>
+      <div hidden={section !== "Delivery"}>
       <section className="panel form-panel" id="delivery-rules">
         <div className="panel-head"><div><h2>Checkout &amp; delivery</h2><p>One delivery policy for product pages, bag and checkout</p></div></div>
         <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.manualDeliveryEnabled} onChange={event => updateForm({ manualDeliveryEnabled: event.target.checked })} /><span><b>Set delivery charges manually</b><small>Arrange dispatch yourself. Checkout also needs at least one available payment method.</small></span></label>
@@ -456,6 +467,8 @@ function WhiteLabelSettings() {
         </p>
         <button className="primary" type="button" disabled={saving || invalidDelivery} onClick={() => void save("Delivery pricing and checkout availability updated")}><Save />{saving ? "Saving…" : "Save delivery settings"}</button>
       </section>
+      </div>
+      <div hidden={section !== "Payments"}>
       <section className="panel form-panel" id="payment-rules">
         <div className="panel-head"><div><h2>Payments &amp; online offers</h2><p>Choose payment methods and optionally reward customers who pay online</p></div></div>
         <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.codEnabled} onChange={event => updateForm({ codEnabled: event.target.checked })} /><span><b>Enable cash on delivery</b><small>Switch off to accept online payments only. If no live online provider is configured, checkout stays closed.</small></span></label>
@@ -467,6 +480,8 @@ function WhiteLabelSettings() {
         <p className="delivery-rules-help">{form.onlinePaymentDiscountEnabled && form.onlinePaymentDiscountValue > 0 ? `Offer: ${form.onlinePaymentDiscountType === "PERCENTAGE" ? `${form.onlinePaymentDiscountValue}%` : money(form.onlinePaymentDiscountValue)} off when paying online.` : "No online discount is active."} The offer applies to the item subtotal after coupons, excluding GST and delivery, and is capped at the remaining item value with at least ₹1 payable online. Set 0 or switch it off to remove the offer. Saving replaces the active offer; existing orders keep their confirmed totals.</p>
         <button className="primary" type="button" disabled={saving || !Number.isFinite(form.onlinePaymentDiscountValue) || form.onlinePaymentDiscountValue < 0 || form.onlinePaymentDiscountValue > (form.onlinePaymentDiscountType === "PERCENTAGE" ? 100 : 100000)} onClick={() => void save("Payment methods and online offer updated")}><Save />{saving ? "Saving…" : "Save payment settings"}</button>
       </section>
+      </div>
+      <div hidden={section !== "Branding"}>
       <BrandingSettingsForm
         form={form}
         error={error}
@@ -475,6 +490,8 @@ function WhiteLabelSettings() {
         onSave={() => void save("White-label storefront updated")}
         onUpload={uploadBranding}
       />
+      </div>
+      <div hidden={section !== "Invoices"}>
       <section className="panel form-panel invoice-identity">
         <div className="panel-head">
           <div>
@@ -515,6 +532,7 @@ function WhiteLabelSettings() {
           {saving ? "Saving…" : "Save invoice details"}
         </button>
       </section>
+      </div>
     </>
   );
 }
@@ -1603,14 +1621,7 @@ function ModuleView({ module, onNavigate }: { module: string; onNavigate: (tab: 
   const canRefresh = module === "Payments" || module === "Analytics";
   return (
     <div>
-      <div className="editor-top">
-        <div>
-          <p className="portal-eyebrow">Commerce operations</p>
-          <h2>{module}</h2>
-          <span>
-            Manage and monitor {module.toLowerCase()} from this workspace.
-          </span>
-        </div>
+      <div className="module-refresh">
         {canRefresh ? <button className="secondary" type="button" onClick={() => void load()} disabled={loading}>
           <RefreshCw className={loading ? "spin" : undefined} /> Refresh
         </button> : null}
@@ -1635,7 +1646,7 @@ function ModuleView({ module, onNavigate }: { module: string; onNavigate: (tab: 
       <section className="panel orders">
         <div className="panel-head">
           <div>
-            <h2>{module} workspace</h2>
+            <h2>{module} records</h2>
             <p>{isShipping ? "Shipping actions are attached to each order and configured through integrations." : "Live records from the commerce API"}</p>
           </div>
           {isShipping ? <button type="button" onClick={() => onNavigate("Orders")}><ShoppingCart /> Open orders</button> : null}

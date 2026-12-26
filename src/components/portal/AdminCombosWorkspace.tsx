@@ -192,6 +192,9 @@ export function AdminCombosWorkspace({
   const select = (combo?: SavedCombo) => {
     setError("");
     setSelected(combo?.id || "");
+    const editor = document.getElementById("combo-package-editor");
+    editor?.scrollTo({ top: 0 });
+    if (window.matchMedia("(max-width: 950px)").matches) editor?.scrollIntoView({ block: "start" });
     setDraft(
       combo
         ? {
@@ -283,13 +286,6 @@ export function AdminCombosWorkspace({
   return (
     <div className="combo-admin">
       <div className="combo-admin-heading">
-        <div>
-          <h2>Combo product configuration</h2>
-          <p>
-            Choose product packs and quantities, set an optional offer price,
-            and save a draft or publish it.
-          </p>
-        </div>
         <div className="combo-admin-actions">
           <Link to="/combos" target="_blank" rel="noreferrer">
             View combo page <ExternalLink size={16} />
@@ -329,7 +325,7 @@ export function AdminCombosWorkspace({
       <div className="combo-admin-layout">
         <section
           className="panel combo-admin-list"
-          aria-label="Saved combo packages"
+          aria-label="Saved combo packages" tabIndex={0}
         >
           <button
             type="button"
@@ -376,7 +372,7 @@ export function AdminCombosWorkspace({
           )}
         </section>
         <form
-          id="combo-package-editor"
+          id="combo-package-editor" aria-label="Combo editor" tabIndex={0}
           className="panel combo-editor"
           onSubmit={(event) => void save(event)}
         >

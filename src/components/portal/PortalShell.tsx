@@ -190,7 +190,7 @@ export function PortalShell({
             </Link>
           </div>
         </header>
-        <main>{children}</main>
+        <main data-admin-page={portalPath === "/admin" ? active : undefined}>{children}</main>
       </div>
     </div>
   );

@@ -263,12 +263,11 @@ export function AdminProductsWorkspace() {
   const archivedCount = response.facets.statuses.find((item) => item.value === "ARCHIVED")?.count || 0;
   return (
     <div className="catalog-workspace">
-      <div className="editor-top catalog-heading">
-        <div><p className="portal-eyebrow">Catalog</p><h2>Products</h2><span>Manage products, options, variants, pricing, media and availability.</span></div>
+      <div className="catalog-actions">
+        <Link to="/admin/combos" className="secondary">Manage combos</Link>
         <button className="primary" type="button" onClick={() => setEditingId("new")}><Plus /> Add product</button>
+        <CatalogCsvImport onComplete={() => { notifyStoreCatalogChanged(); void load(); }} />
       </div>
-      <section className="panel catalog-combo-entry" aria-label="Combo packages"><Package /><div><h3>Combo packages</h3><p>Group existing packs and set a package image and price.</p></div><Link to="/admin/combos">Manage combos <ChevronRight size={18} /></Link></section>
-      <CatalogCsvImport onComplete={() => { notifyStoreCatalogChanged(); void load(); }} />
       <div className="catalog-summary">
         <article className="panel"><Package /><span><small>All products</small><b>{response.pagination.total}</b></span></article>
         <article className="panel"><CheckCircle2 /><span><small>Active</small><b>{activeCount}</b></span></article>

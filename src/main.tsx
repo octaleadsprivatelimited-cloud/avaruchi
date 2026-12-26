@@ -21,6 +21,7 @@ import "./checkout.css";
 import "./product-search.css";
 import "./storefront-responsive.css";
 import "./hero.css";
+import "./admin-compact.css";
 
 declare global {
   interface Window {
