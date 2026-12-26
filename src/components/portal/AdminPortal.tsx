@@ -642,7 +642,7 @@ export function AdminPortal() {
                 ? "Connect and secure every external service."
                 : customerOperations
                   ? "Serve customers with live, connected store records."
-                : "Manage your commerce operations."
+                : active === "Orders" ? "Order dates and times in IST" : "Manage your commerce operations."
         }
         nav={availableNav}
         active={active}
@@ -909,6 +909,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [sort, setSort] = useState("newest");
+  const [customDates, setCustomDates] = useState(false);
   const changePeriod = (start: string, end: string) => {
     setFrom(start);
     setTo(end);
@@ -1158,28 +1159,22 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
 
   return (
     <div className="admin-orders-workspace">
-      <div className="editor-top admin-orders-heading">
-        <div>
-          <p className="portal-eyebrow">Order fulfilment</p>
-          <h2>Orders</h2>
-          <span>Review customers, payments, delivery and refunds from one place.</span>
-        </div>
-        <button
-          className="secondary"
-          type="button"
-          onClick={() => void loadOrders(selectedId)}
-          disabled={loading || Boolean(busyAction)}
-        >
+      <div className="order-summary" aria-label="Totals for selected dates" role="group">
+        <span>Orders <b>{summary.totalOrders}</b></span>
+        <span>Active <b>{summary.activeCount}</b></span>
+        <span>Ready to ship <b>{summary.readyToShip}</b></span>
+        <span>Order value <b>{money(summary.orderValue)}</b></span>
+        <button type="button" className="secondary" disabled={loading || Boolean(busyAction)} onClick={() => void loadOrders(selectedId)}>
           <RefreshCw className={loading ? "spin" : ""} /> Refresh
         </button>
       </div>
-
-      <div className="panel order-period">
-        <label>Open admin on this browser
-          <select value={startPage} onChange={e => onStartPage(e.target.value)}>
-            <option value="orders">Orders</option><option value="overview">Overview</option>
-          </select>
-        </label>
+      <div className="order-period">
+        <div className="order-period-shortcuts">
+          {([["All dates", "", ""], ["Today", indiaDay(), indiaDay()], ["Yesterday", indiaDay(-1), indiaDay(-1)], ["Last 7 days", indiaDay(-6), indiaDay()], ["This month", indiaDay().slice(0, 8) + "01", indiaDay()]] as const).map(([label, start, end]) =>
+            <button type="button" key={label} aria-pressed={!customDates && from === start && to === end} onClick={() => { setCustomDates(false); changePeriod(start, end); }}>{label}</button>)}
+          <button type="button" aria-pressed={customDates} onClick={() => setCustomDates(true)}>Custom dates</button>
+        </div>
+        {customDates && <div className="order-range">
         <label>From (IST)<input type="date" value={from} max={to || indiaDay()} onChange={e => {
           const day = e.target.value;
           changePeriod(day, to && day > to ? day : to);
@@ -1188,24 +1183,10 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
           const day = e.target.value;
           changePeriod(day && day < from ? day : from, day);
         }} /></label>
-        <label>Order placed<select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
-          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
-        </select></label>
-        <div className="order-period-shortcuts">
-          {([["All dates", "", ""], ["Today", indiaDay(), indiaDay()], ["Yesterday", indiaDay(-1), indiaDay(-1)], ["Last 7 days", indiaDay(-6), indiaDay()], ["This month", indiaDay().slice(0, 8) + "01", indiaDay()]] as const).map(([label, start, end]) =>
-            <button type="button" key={label} aria-pressed={from === start && to === end} onClick={() => changePeriod(start, end)}>{label}</button>)}
-        </div>
-        <small>Totals cover all orders placed in the selected dates. Search and status narrow the list below.</small>
+        </div>}
       </div>
-      <div className="admin-order-metrics">
-        <article className="panel"><ShoppingCart /><span><small>Total orders</small><b>{summary.totalOrders}</b></span></article>
-        <article className="panel"><Activity /><span><small>Active</small><b>{summary.activeCount}</b></span></article>
-        <article className="panel"><Package /><span><small>Ready to ship</small><b>{summary.readyToShip}</b></span></article>
-        <article className="panel"><CircleDollarSign /><span><small>Order value</small><b>{money(summary.orderValue)}</b></span></article>
-      </div>
-
       <section className="panel admin-order-browser">
-        <div className="admin-order-toolbar">
+        <div className="order-filter-bar">
           <label>
             <Search />
             <input
@@ -1226,6 +1207,9 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
             <option value="ALL">All statuses</option>
             {adminOrderFilterStatuses.map((status) => <option key={status} value={status}>{orderStatusLabel(status)}</option>)}
           </select>
+        <select aria-label="Order placed" value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+        </select>
           <small aria-live="polite">
             {loading ? "Updating… · " : ""}
             {pagination.total ? `${resultStart}–${resultEnd} of ${pagination.total}` : "0 orders"}
@@ -1264,7 +1248,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
                 </div>
               )}
             </div>
-            <nav className="admin-order-pagination" aria-label="Order list pages">
+            {visibleTotalPages > 1 && <nav className="admin-order-pagination" aria-label="Order list pages">
               <button
                 className="secondary"
                 type="button"
@@ -1287,7 +1271,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
               >
                 Next
               </button>
-            </nav>
+            </nav>}
           </div>
 
           {selectedOrder ? (
@@ -1323,6 +1307,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
           )}
         </div>
       </section>
+      <label className="order-default"><input type="checkbox" checked={startPage === "orders"} onChange={e => onStartPage(e.target.checked ? "orders" : "overview")} /> Open Orders first on this browser</label>
     </div>
   );
 }
@@ -1403,7 +1388,7 @@ function AdminOrderDetail({
     <article className="admin-order-detail" aria-label="Order details" tabIndex={0}>
       <header>
         <div>
-          <p className="portal-eyebrow">Order detail</p>
+
           <h2>{order.number}</h2>
           <small>Placed {orderDate(order.createdAt)}</small>
         </div>
@@ -1418,7 +1403,7 @@ function AdminOrderDetail({
       )}
 
       <section className="admin-order-actions">
-        <div><h3>Next action</h3><p>Choose an available action to update the order.</p></div>
+        <div><h3>Next action</h3></div>
         <div>
           {nextStatuses.map((status) => (
             <button
