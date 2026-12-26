@@ -1062,6 +1062,10 @@ export function CheckoutPage() {
                   : "Free"}
             </b>
           </p>
+          <div role="note" style={{ marginTop: 16, padding: 14, background: "#fff5df", color: "#50341c", borderRadius: 10, fontSize: 14, lineHeight: 1.55 }}>
+            <strong style={{ display: "block", marginBottom: 4 }}>Note for International Orders</strong>
+            For all international deliveries, courier and shipping charges will be payable by the customer on a To-Pay basis. These charges will be collected separately from the product amount.
+          </div>
           {quote && <p><span>GST</span><b>{money(tax)}</b></p>}
           {coupon.applied&&<p className="coupon-saving"><span>Coupon {coupon.applied.code}</span><b>−{money(quote?.couponDiscount ?? coupon.applied.discount)}</b></p>}
           {quote && quote.onlinePaymentDiscount > 0 && <p className="coupon-saving"><span>Online-payment discount</span><b>−{money(quote.onlinePaymentDiscount)}</b></p>}
