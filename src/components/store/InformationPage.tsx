@@ -1,3 +1,4 @@
+import { PublicContacts } from "./PublicContacts";
 import { Link } from "@/lib/navigation";
 import type { ReactNode } from "react";
 import { StorePage } from "./StoreHeader";
@@ -13,7 +14,7 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
   const store = useStorefrontConfig();
   const businessName = store.legalName || BRAND.legalName;
   const businessAddress = store.businessAddress || BRAND.address;
-  const supportLink = <a href={`mailto:${BRAND.email}`}>{BRAND.email}</a>;
+  const supportLink = <PublicContacts />;
   const pages = {
     privacy: {
       eyebrow: "Your information",
@@ -22,7 +23,7 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
         ["Who handles your information", <>{businessName} operates Aavaruchi at aavaruchi.in from {businessAddress}. This policy explains how we handle information when you browse, sign in, place an order or contact us. For privacy requests, contact {supportLink}.</>],
         ["Information we collect", "Google sign-in through Firebase provides your name, email address and account identifier. We also collect information you provide, including your phone number, delivery address, order details and support messages. We keep payment references and statuses, account activity and technical logs that can include your IP address and browser information. Do not include sensitive payment credentials in support messages."],
         ["How we use it", "We use information to authenticate your account, manage your basket and orders, arrange delivery, send order and account updates, answer support requests, resolve payment or product issues, prevent misuse and maintain business records. Browsing and shopping activity also helps us show product recommendations and offers."],
-        ["Service providers and payments", "Google/Firebase supports authentication. Hostinger hosts the storefront, backend and MySQL database. When enabled, Razorpay receives the information needed to process payments, couriers receive delivery details, and Resend receives the information needed to deliver transactional messages for Aavaruchi and LAKSHMI'S TAPASI TREATS. Payment providers handle full card and bank credentials; the store keeps transaction references and status information. Providers may process data in other countries under their own terms. Information may also be disclosed where legally required."],
+        ["Service providers and payments", `Google/Firebase supports authentication. Hostinger hosts the storefront, backend and MySQL database. When enabled, Razorpay receives the information needed to process payments, couriers receive delivery details, and Resend receives the information needed to deliver transactional messages for Aavaruchi and ${businessName}. Payment providers handle full card and bank credentials; the store keeps transaction references and status information. Providers may process data in other countries under their own terms. Information may also be disclosed where legally required.`],
         ["Cookies and browser storage", "We use a sign-in cookie and browser storage for sessions, your basket, wishlist, recently viewed products and first-party recommendations or offers. You can clear or restrict cookies and site storage in your browser, but this can sign you out or reset saved preferences and your basket. Clearing browser data does not delete your account or order records."],
         ["Optional analytics and advertising", <>When configured and you opt in, Google Analytics 4 measures visits and shopping events; Microsoft Clarity provides masked recordings and heatmaps of public storefront interactions. Advertising consent separately enables Meta Pixel to measure visits and shopping conversions. These providers can receive device and browser information, IP addresses and cookie identifiers. Our ecommerce event payloads exclude your name, email, phone number, delivery address and payment credentials. Private account, login and admin pages are excluded, and Clarity does not record checkout. You can reject optional tracking or change your choice at any time using <button type="button" className="inline-policy-button" onClick={openAnalyticsPreferences}>Cookie preferences</button>. Withdrawing consent stops future optional collection; it does not erase information already received by providers. See the <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google</a>, <a href="https://www.facebook.com/privacy/policy/" target="_blank" rel="noreferrer">Meta</a> and <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noreferrer">Microsoft</a> privacy policies for their practices.</>],
         ["Communications", <>Order, account and support messages relate to your use of the store. If you have requested promotional messages, you can contact {supportLink} to withdraw that request. Withdrawing marketing permission does not stop messages needed to service an existing order.</>],
@@ -54,14 +55,14 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
           {usesWeightBasedDelivery(store) && "The item subtotal is calculated before GST and discounts. "}
           Your delivery charge is shown at checkout before you place your order.
         </>],
-        ["Dispatch and delivery times", <>All products are shipped from Hyderabad, Telangana. We generally take around 3 days to dispatch an order. Delivery typically takes {deliveryEstimate(store)}{store.deliveryEstimateBasis !== "ORDER" ? " after dispatch" : ""}. Timelines may vary with courier availability, destination and product freshness.</>],
-        ["International delivery", <>Customers pay the courier charges for international orders. Email {supportLink} before ordering to confirm delivery to your destination and get a courier quote.</>],
-        ["Packed with care", "Each package that leaves our kitchen carries not just pickles and podis, but a piece of tradition, warmth, and the comforting flavours of home. We are based in Hyderabad, Telangana, India."],
+        ["Dispatch and delivery times", <>All products are shipped from {businessAddress}. We generally take around 3 days to dispatch an order. Delivery typically takes {deliveryEstimate(store)}{store.deliveryEstimateBasis !== "ORDER" ? " after dispatch" : ""}. Timelines may vary with courier availability, destination and product freshness.</>],
+        ["International delivery", <>Customers pay the courier charges for international orders. Contact {supportLink} before ordering to confirm delivery to your destination and get a courier quote.</>],
+        ["Packed with care", "Each package that leaves our kitchen carries not just pickles and podis, but a piece of tradition, warmth, and the comforting flavours of home."],
         ["Cancellation, refund & exchange policy", "Every product is freshly prepared in small batches with great care, using authentic homemade methods and quality ingredients. Because these are food products, we do not offer cancellations, change-of-mind refunds or exchanges once an order has been confirmed and processed. Please review the products, pack sizes, quantities and delivery address carefully before confirming your purchase."],
         ["Important notes", "No cancellations are accepted once an order is confirmed. Food items are not eligible for change-of-mind refunds or exchanges. Sale items and gift cards are non-refundable and non-exchangeable for a change of mind. These restrictions do not remove remedies for a genuine product, fulfilment or payment problem, or your statutory consumer rights."],
         ["Wrong items, damaged packages or other issues", <>Customer satisfaction means a lot to us. If you receive the wrong item, a damaged package, or have any other order issue, please contact {supportLink} immediately. Include your order number, a description, and photographs of the product and packaging where available. We carefully review genuine concerns case by case and work with you on an appropriate resolution. Do not consume a product you believe is unsafe.</>],
         ["Payment problems and orders we cannot fulfil", "Cancelling an unpaid online payment does not create a paid, confirmed purchase; the saved order can be retried subject to current stock. Duplicate payments, payments received for failed orders, and amounts paid for orders we cannot fulfil are reviewed and reconciled. Any refund due will be initiated through the original payment method where possible, with available processing details shared with you. Never share your PIN, CVV or OTP."],
-        ["Order help and tracking", <>Check <Link to="/track">Track order</Link> or <Link to="/account" search={{ tab: "My orders" }}>your orders</Link> for available shipment updates. For a delayed, missing, incorrect or damaged order, email {supportLink} or use <Link to="/account" search={{ tab: "Support" }}>order support</Link>. Contact us before sending food items back; we will explain any return or collection instructions and the appropriate remedy. Applicable consumer rights remain available.</>],
+        ["Order help and tracking", <>Check <Link to="/track">Track order</Link> or <Link to="/account" search={{ tab: "My orders" }}>your orders</Link> for available shipment updates. For a delayed, missing, incorrect or damaged order, contact {supportLink} or use <Link to="/account" search={{ tab: "Support" }}>order support</Link>. Contact us before sending food items back; we will explain any return or collection instructions and the appropriate remedy. Applicable consumer rights remain available.</>],
         ["Thank you for supporting homemade food", "We appreciate your understanding and support for homemade, freshly prepared products made with love and care."],
       ],
     },
@@ -69,9 +70,9 @@ export function InformationPage({ kind }: { kind: InformationPageKind }) {
       eyebrow: "Customer care",
       title: "We’re here to help.",
       sections: [
-        ["Customer care", supportLink],
+        ["Customer care", <PublicContacts all />],
         ["Business", <>{businessName}<br />{businessAddress}</>],
-        ["Order help", <>Use <Link to="/account" search={{ tab: "Support" }}>order support</Link> or email us. Include your order number but never send passwords, OTPs or complete payment credentials.</>],
+        ["Order help", <>Use <Link to="/account" search={{ tab: "Support" }}>order support</Link> or contact us above. Include your order number but never send passwords, OTPs or complete payment credentials.</>],
       ],
     },
   } as const satisfies Record<InformationPageKind, PolicyPage>;

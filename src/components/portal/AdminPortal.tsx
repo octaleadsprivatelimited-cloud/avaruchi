@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -43,7 +43,7 @@ import {
 import { toast, Toaster } from "sonner";
 import { Navigate, useLocation, useNavigate } from "@/lib/navigation";
 import { defaultStorefrontConfig, publishStorefrontConfig, type StorefrontConfig } from "@/lib/storefront-config";
-import { BrandingSettingsForm, brandingFields, type BrandingKind } from "./BrandingSettingsForm";
+import { BrandingSettingsForm, ContactSettingsForm, invalidContacts, brandingFields, type BrandingKind } from "./BrandingSettingsForm";
 import { AdminPromotionsWorkspace } from "./AdminPromotionsWorkspace";
 import { AdminInventoryWorkspace, AdminProductsWorkspace } from "./AdminProductsWorkspace";
 import { AdminIntegrationsWorkspace } from "./AdminIntegrationsWorkspace";
@@ -54,10 +54,10 @@ import {
 } from "./customer-ops";
 
 const navDefinitions: Array<[string, React.ReactNode, string[]]> = [
+  ["Orders", <ShoppingCart />, ["orders:read"]],
   ["Overview", <LayoutDashboard />, []],
   ["Products", <Package />, ["products:read", "products:create", "products:update"]],
   ["Combos", <Package />, ["products:read"]],
-  ["Orders", <ShoppingCart />, ["orders:read", "orders:update"]],
   ["Customers", <Users />, ["customers:read", "customers:update"]],
   ["Returns", <RotateCcw />, ["returns:read", "returns:update"]],
   ["Support", <LifeBuoy />, ["support:read", "support:update"]],
@@ -316,6 +316,11 @@ function WhiteLabelSettings() {
 
   const save = async (successMessage: string) => {
     const snapshot = formRef.current;
+    if (invalidContacts(snapshot)) {
+      toast.error("Check the email, phone and WhatsApp fields in Public contact options.");
+      document.getElementById("public-contacts")?.scrollIntoView();
+      return;
+    }
     const submittedVersion = editVersionRef.current;
     setSaving(true);
     setError("");
@@ -398,6 +403,7 @@ function WhiteLabelSettings() {
 
   return (
     <>
+      <ContactSettingsForm form={form} onChange={updateForm} saving={saving} onSave={() => void save("Public contact options updated")} />
       <section className="panel form-panel" id="delivery-rules">
         <div className="panel-head"><div><h2>Checkout &amp; delivery</h2><p>One delivery policy for product pages, bag and checkout</p></div></div>
         <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.manualDeliveryEnabled} onChange={event => updateForm({ manualDeliveryEnabled: event.target.checked })} /><span><b>Set delivery charges manually</b><small>Arrange dispatch yourself. Checkout also needs at least one available payment method.</small></span></label>
@@ -575,9 +581,13 @@ export function AdminPortal() {
         : [],
     [session],
   );
-  const requestedSection = location.pathname.startsWith("/admin/")
+  const [startPage, setStartPage] = useState(() => {
+    try { return localStorage.getItem("admin-start-page") || "orders"; }
+    catch { return "orders"; }
+  });
+  const requestedSection = location.pathname.startsWith("/admin/") && location.pathname !== "/admin/"
     ? location.pathname.slice(7).replace(/\/$/, "")
-    : new URLSearchParams(location.searchStr).get("tab")?.toLowerCase().replaceAll(" ", "-") || "overview";
+    : new URLSearchParams(location.searchStr).get("tab")?.toLowerCase().replaceAll(" ", "-") || startPage;
   const active = availableNav.find(([label]) => label.toLowerCase().replaceAll(" ", "-") === requestedSection)?.[0]
     ?? availableNav[0]?.[0] ?? "Overview";
   const handleNavigate = (label: string) => {
@@ -655,7 +665,12 @@ export function AdminPortal() {
         ) : active === "Marketing" ? (
           <MarketingWorkspace />
         ) : active === "Orders" ? (
-          <AdminOrdersPanel />
+          <AdminOrdersPanel startPage={startPage} onStartPage={value => {
+            try { localStorage.setItem("admin-start-page", value); }
+            catch { toast.error("Unable to save this preference in your browser."); return; }
+            handleNavigate("Orders");
+            setStartPage(value);
+          }} />
         ) : active === "Inventory" ? (
           <AdminInventoryWorkspace />
         ) : customerOperations ? (
@@ -850,6 +865,7 @@ function orderDate(value?: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
@@ -872,7 +888,32 @@ function newOperationKey() {
   return `admin-${Date.now()}-${crypto.randomUUID()}`;
 }
 
-function AdminOrdersPanel() {
+const placedDay = new Intl.DateTimeFormat("en-IN", {
+  weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
+});
+function orderDay(value?: string) {
+  return value && Number.isFinite(Date.parse(value)) ? placedDay.format(new Date(value)) : "Date unavailable";
+}
+const orderActions: Record<string,string> = {
+  CONFIRMED: "Confirm order", PROCESSING: "Start processing", PACKED: "Mark packed",
+  OUT_FOR_DELIVERY: "Mark out for delivery", DELIVERED: "Mark delivered",
+  CANCELLED: "Cancel order", RETURN_REQUESTED: "Request return", RETURN_APPROVED: "Approve return",
+  RETURNED: "Mark returned", SHIPPED: "Move back to shipped",
+};
+
+function indiaDay(offset = 0) {
+  return new Date(Date.now() + 19800000 + offset * 86400000).toISOString().slice(0, 10);
+}
+
+function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onStartPage: (page: string) => void }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [sort, setSort] = useState("newest");
+  const changePeriod = (start: string, end: string) => {
+    setFrom(start);
+    setTo(end);
+    setPage(1);
+  };
   const [orders, setOrders] = useState<AdminOrderDTO[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
@@ -913,6 +954,9 @@ function AdminOrdersPanel() {
         page: String(page),
         pageSize: String(adminOrdersPageSize),
       });
+      if (from) query.set("from", from);
+      if (to) query.set("to", to);
+      query.set("sort", sort);
       if (debouncedSearch) query.set("search", debouncedSearch);
       if (statusFilter !== "ALL") query.set("status", statusFilter);
       const response = await commerceApi<AdminOrdersResponse>(
@@ -960,7 +1004,7 @@ function AdminOrdersPanel() {
     };
     // loadOrders intentionally reads the current server query state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, page, statusFilter]);
+  }, [debouncedSearch, page, statusFilter, from, to, sort]);
 
   useEffect(() => {
     setRefundMode("PARTIAL");
@@ -1112,27 +1156,11 @@ function AdminOrdersPanel() {
       </div>
     );
 
-  if (
-    !orders.length &&
-    !loading &&
-    !search.trim() &&
-    statusFilter === "ALL" &&
-    summary.totalOrders === 0
-  )
-    return (
-      <div className="module-empty admin-orders-state">
-        <ShoppingCart />
-        <h3>No orders yet</h3>
-        <p>Customer orders will appear here automatically after checkout.</p>
-        <a className="secondary" href="/shop">View storefront</a>
-      </div>
-    );
-
   return (
     <div className="admin-orders-workspace">
       <div className="editor-top admin-orders-heading">
         <div>
-          <p className="portal-eyebrow">Live fulfilment workspace</p>
+          <p className="portal-eyebrow">Order fulfilment</p>
           <h2>Orders</h2>
           <span>Review customers, payments, delivery and refunds from one place.</span>
         </div>
@@ -1146,6 +1174,29 @@ function AdminOrdersPanel() {
         </button>
       </div>
 
+      <div className="panel order-period">
+        <label>Open admin on this browser
+          <select value={startPage} onChange={e => onStartPage(e.target.value)}>
+            <option value="orders">Orders</option><option value="overview">Overview</option>
+          </select>
+        </label>
+        <label>From (IST)<input type="date" value={from} max={to || indiaDay()} onChange={e => {
+          const day = e.target.value;
+          changePeriod(day, to && day > to ? day : to);
+        }} /></label>
+        <label>Through (IST)<input type="date" value={to} min={from} max={indiaDay()} onChange={e => {
+          const day = e.target.value;
+          changePeriod(day && day < from ? day : from, day);
+        }} /></label>
+        <label>Order placed<select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+        </select></label>
+        <div className="order-period-shortcuts">
+          {([["All dates", "", ""], ["Today", indiaDay(), indiaDay()], ["Yesterday", indiaDay(-1), indiaDay(-1)], ["Last 7 days", indiaDay(-6), indiaDay()], ["This month", indiaDay().slice(0, 8) + "01", indiaDay()]] as const).map(([label, start, end]) =>
+            <button type="button" key={label} aria-pressed={from === start && to === end} onClick={() => changePeriod(start, end)}>{label}</button>)}
+        </div>
+        <small>Totals cover all orders placed in the selected dates. Search and status narrow the list below.</small>
+      </div>
       <div className="admin-order-metrics">
         <article className="panel"><ShoppingCart /><span><small>Total orders</small><b>{summary.totalOrders}</b></span></article>
         <article className="panel"><Activity /><span><small>Active</small><b>{summary.activeCount}</b></span></article>
@@ -1184,14 +1235,17 @@ function AdminOrdersPanel() {
         <div className="admin-order-layout">
           <div className="admin-order-list-column">
             <div className="admin-order-list" aria-label="Order list" aria-busy={loading}>
-              {orders.length ? orders.map((order) => {
+              {orders.length ? orders.map((order, index) => {
+                const day = orderDay(order.createdAt);
+                const showDay = !index || day !== orderDay(orders[index - 1].createdAt);
                 const contact = orderContact(order);
                 const itemCount = order.lineItems.reduce((total, line) => total + line.quantity, 0);
                 return (
+                  <Fragment key={order.id}>
+                  {showDay && <h3 className="order-day">{day}</h3>}
                   <button
                     type="button"
                     className={order.id === selectedId ? "active" : ""}
-                    key={order.id}
                     onClick={() => setSelectedId(order.id)}
                     aria-pressed={order.id === selectedId}
                   >
@@ -1200,12 +1254,13 @@ function AdminOrdersPanel() {
                     <span><b>{money(order.totals.total)}</b><em className={`status ${order.status.toLowerCase()}`}>{orderStatusLabel(order.status)}</em></span>
                     <ChevronRight />
                   </button>
+                  </Fragment>
                 );
               }) : (
                 <div className="admin-order-no-results">
                   <Search />
                   <b>No matching orders</b>
-                  <small>Clear the search or choose another status.</small>
+                  <small>Try another date range, search or status.</small>
                 </div>
               )}
             </div>
@@ -1362,7 +1417,7 @@ function AdminOrderDetail({
       )}
 
       <section className="admin-order-actions">
-        <div><h3>Next action</h3><p>Only valid transitions for this order are available.</p></div>
+        <div><h3>Next action</h3><p>Choose an available action to update the order.</p></div>
         <div>
           {nextStatuses.map((status) => (
             <button
@@ -1373,7 +1428,7 @@ function AdminOrderDetail({
               onClick={() => void onStatus(status)}
             >
               {busyAction === `status:${status}` ? <RefreshCw className="spin" /> : <ChevronRight />}
-              {orderStatusLabel(status)}
+              {orderActions[status] || orderStatusLabel(status)}
             </button>
           ))}
           {order.status === "PACKED" && (

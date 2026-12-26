@@ -1,3 +1,4 @@
+import { PublicContacts } from "./PublicContacts";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "@/lib/navigation";
 import { motion, useReducedMotion } from "motion/react";
@@ -527,6 +528,7 @@ export function BrandMark() {
   );
 }
 export function ReferenceFaq() {
+  const store = useStorefrontConfig();
   return (
     <Reveal as="section" className="faq wrap">
       <div>
@@ -538,10 +540,10 @@ export function ReferenceFaq() {
         </h2>
       </div>
       <div>
-        {aavaruchiFaq.map(([q, a]) => (
+        {aavaruchiFaq(store.businessAddress || BRAND.address).map(([q, a, action]) => (
           <details key={q}>
             <summary>{q}</summary>
-            <p>{a}</p>
+            <p>{a}{action && <> <PublicContacts label="Contact us" /> to discuss your requirements.</>}</p>
           </details>
         ))}
       </div>

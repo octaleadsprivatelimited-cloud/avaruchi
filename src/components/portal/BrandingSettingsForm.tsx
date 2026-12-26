@@ -1,3 +1,4 @@
+import { contactLinks } from "../store/PublicContacts";
 import { ImagePlus, Save, Trash2 } from "lucide-react";
 import { Link } from "@/lib/navigation";
 import { BRAND } from "@/lib/brand";
@@ -13,9 +14,9 @@ type Props = {
 };
 export function BrandingSettingsForm({ form, error, saving, onChange, onSave, onUpload }: Props) {
   const text = (key: keyof StorefrontConfig, value: string) => onChange({ [key]: value });
-  const invalidWhatsAppUrl = Boolean(form.whatsappUrl?.trim() && !whatsappChatHref(form.whatsappUrl));
+
   return <div>
-    <div className="editor-top"><div><p className="portal-eyebrow">Store settings</p><h2>Identity, logos &amp; website controls</h2><span>Manage the branding customers see across your website.</span></div><button className="primary" onClick={onSave} disabled={saving || invalidWhatsAppUrl}><Save />{saving ? "Saving…" : "Publish settings"}</button></div>
+    <div className="editor-top"><div><p className="portal-eyebrow">Store settings</p><h2>Identity, logos &amp; website controls</h2><span>Manage the branding customers see across your website.</span></div><button className="primary" onClick={onSave} disabled={saving || invalidContacts(form)}><Save />{saving ? "Saving…" : "Publish settings"}</button></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
     <fieldset className="branding-settings-fields" disabled={saving}>
       <div className="editor-layout"><div>
@@ -60,11 +61,7 @@ export function BrandingSettingsForm({ form, error, saving, onChange, onSave, on
           <label className="website-setting-switch"><input type="checkbox" role="switch" checked={form.analyticsPromptEnabled} onChange={e => onChange({ analyticsPromptEnabled: e.target.checked })} /><span><b>Show the analytics permission popup</b><small>Off by default. Customers can still open Cookie preferences in the footer. Optional tracking only runs after consent.</small></span></label>
           <div className="branding-welcome-link"><div><b>Welcome notification on / off</b><p>Turn welcome and offer popups on or off, edit their message and choose how often they appear.</p></div><Link to="/admin/$section" params={{ section: "marketing" }} search={{ view: "campaigns" }}>Manage welcome popup</Link></div>
         </section>
-        <section className="panel form-panel"><div className="panel-head"><div><h2>Contact &amp; messaging</h2><p>Support channels and storefront copy</p></div></div>
-          <div className="form-row"><label>Support email<input type="email" value={form.supportEmail} onChange={e => text("supportEmail", e.target.value)} /></label><label>Support phone<input value={form.supportPhone} onChange={e => text("supportPhone", e.target.value)} /></label></div>
-          <label>Public WhatsApp chat link<input type="url" value={form.whatsappUrl || ""} maxLength={512} placeholder="https://wa.me/…" autoComplete="off" aria-describedby="whatsapp-chat-help" aria-invalid={invalidWhatsAppUrl || undefined} onChange={e => text("whatsappUrl", e.target.value)} />
-            <small id="whatsapp-chat-help">{invalidWhatsAppUrl ? "Enter a valid https://wa.me/ link." : "Paste your WhatsApp Business short link or a direct chat link. Leave this blank to hide the button."}</small>
-          </label>
+        <section className="panel form-panel">
           <label>Footer tagline<textarea value={form.footerTagline} onChange={e => text("footerTagline", e.target.value)} /></label>
         </section>
         <section className="panel form-panel"><div className="panel-head"><div><h2>Search &amp; domain</h2><p>SEO defaults for this storefront</p></div></div>
@@ -77,4 +74,55 @@ export function BrandingSettingsForm({ form, error, saving, onChange, onSave, on
       </section></aside></div>
     </fieldset>
   </div>;
+}
+
+function contactErrors(form: StorefrontConfig) {
+  return {
+    supportEmail: form.supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.supportEmail) ? "Enter a valid support email." : "",
+    supportPhone: form.supportPhone?.trim() && !/^\+?\d{7,15}$/.test(form.supportPhone.replace(/[\s().-]/g, "")) ? "Use 7–15 digits with an optional country code." : "",
+    whatsappUrl: form.whatsappUrl?.trim() && !whatsappChatHref(form.whatsappUrl.trim()) ? "Enter a valid https://wa.me/ link." : "",
+  };
+}
+
+export function invalidContacts(form: StorefrontConfig) {
+  return Object.values(contactErrors(form)).some(Boolean);
+}
+
+export function ContactSettingsForm({ form, onChange, saving, onSave }: Pick<Props, "form" | "onChange" | "saving" | "onSave">) {
+  const errors = contactErrors(form);
+  const links = contactLinks(form);
+  return <section className="panel form-panel" id="public-contacts">
+    <div className="panel-head"><div>
+      <h2>Public contact options</h2>
+      <p>Choose what customers see in the footer and on Contact us. The preferred channel is used for FAQ, About us and policy links.</p>
+    </div></div>
+    {([
+      ["supportEmail", "showSupportEmail", "Support email", "email", 254, "support@example.com"],
+      ["supportPhone", "showSupportPhone", "Support phone", "tel", 30, "+91 98765 43210"],
+      ["whatsappUrl", "showWhatsApp", "WhatsApp chat link", "url", 512, "https://wa.me/…"],
+    ] as const).map(([field, visibility, title, type, maxLength, placeholder]) => (
+      <div key={field} className="form-row">
+        <label>{title}
+          <input type={type} value={form[field] || ""} placeholder={placeholder} maxLength={maxLength} autoComplete="off"
+            aria-invalid={!!errors[field]} onChange={e => onChange({ [field]: type === "tel" ? e.target.value : e.target.value.trim() })} />
+          {errors[field] && <small role="alert">{errors[field]}</small>}
+        </label>
+        <label className="website-setting-switch">
+          <input type="checkbox" role="switch" checked={form[visibility] !== false} onChange={e => onChange({ [visibility]: e.target.checked })} />
+          <span><b>Show {title.toLowerCase()}</b>{field === "whatsappUrl" && <small>Includes the floating WhatsApp button.</small>}</span>
+        </label>
+      </div>
+    ))}
+    <label>Preferred contact
+      <select disabled={!links.length} value={links[0]?.key || ""} onChange={e => onChange({ primaryContact: e.target.value as StorefrontConfig["primaryContact"] })}>
+        {!links.length && <option value="">Account support</option>}
+        {links.map(link => <option key={link.key} value={link.key}>{link.key === "whatsapp" ? "WhatsApp" : link.key === "phone" ? "Phone" : "Email"}</option>)}
+      </select>
+    </label>
+    <p className="delivery-rules-help">Blank or hidden channels are omitted. If none are visible, links open account support. Invoices and order emails still use the saved business details. Edit the business address under Brand identity.</p>
+    <div aria-live="polite" style={{overflowWrap: "anywhere"}}><b>Customer preview</b>
+      {links.length ? links.map(link => <div key={link.key}><a href={link.href} target="_blank" rel="noreferrer">{link.label}</a></div>) : <div>Account support</div>}
+    </div>
+    <button type="button" className="primary" disabled={saving || invalidContacts(form)} onClick={onSave}><Save />{saving ? "Saving…" : "Publish contact options"}</button>
+  </section>;
 }

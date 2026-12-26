@@ -1,3 +1,4 @@
+import { PublicContacts } from "./PublicContacts";
 import { Link } from "@/lib/navigation";
 import { BRAND } from "@/lib/brand";
 import { aboutAavaruchi, productInformation } from "@/data/brand-content";
@@ -10,14 +11,16 @@ import {
   PickleArtwork,
   ReferenceProductCard,
 } from "./ReferencePrimitives";
+import { useStorefrontConfig } from "@/lib/storefront-config";
 function StoryContent() {
+  const store = useStorefrontConfig();
   return (
     <section className="story-page wrap">
       <header className="story-page-intro">
         <span className="eyebrow">ABOUT US</span>
         <h1>The warmth of home. <em>The taste of Aavaruchi.</em></h1>
         <p className="lead">Food, memories, and Amma chethi ruchi.</p>
-        <p className="story-business-line">{BRAND.legalName} · {BRAND.address}</p>
+        <p className="story-business-line">{store.legalName || BRAND.legalName} · {store.businessAddress || BRAND.address}</p>
       </header>
       <Reveal as="figure" className="story-wide-photo">
         <img src={BRAND.storyImage} alt={BRAND.storyImageAlt} decoding="async" />
@@ -27,7 +30,7 @@ function StoryContent() {
         <Reveal as="article">
           <header><h2>From Amma’s kitchen to your family table.</h2></header>
           <div>{aboutAavaruchi.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
-            <a className="link-button" href={`mailto:${BRAND.email}`}>Share a recipe or feedback ↗</a>
+            <PublicContacts className="link-button" label="Share a recipe or feedback ↗" />
           </div>
         </Reveal>
         <Reveal as="article" id="product-information">

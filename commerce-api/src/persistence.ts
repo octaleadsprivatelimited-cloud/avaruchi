@@ -1392,9 +1392,16 @@ export class PrismaPersistence {
     pageSize: number;
     search?: string;
     status?: OrderStatus;
+    from?: Date;
+    until?: Date;
+    oldest?: boolean;
   }) {
     const search = input.search?.trim();
+    const period: Prisma.OrderWhereInput = input.from || input.until
+      ? { createdAt: { gte: input.from, lt: input.until } } : {};
+    const direction = input.oldest ? "asc" : "desc";
     const where: Prisma.OrderWhereInput = {
+      ...period,
       ...(input.status ? { status: input.status } : {}),
       ...(search
         ? {
@@ -1443,22 +1450,22 @@ export class PrismaPersistence {
           }
         : {}),
     };
-    const terminalStatuses: OrderStatus[] = ["CANCELLED", "FAILED", "REFUNDED"];
+    const terminalStatuses: OrderStatus[] = ["CANCELLED", "FAILED", "REFUNDED", "DELIVERED", "RETURNED"];
     const [orders, filteredTotal, totalOrders, activeCount, readyToShip, orderValue] =
       await this.db.$transaction([
         this.db.order.findMany({
           where,
           include: orderOperationsInclude,
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          orderBy: [{ createdAt: direction }, { id: direction }],
           skip: (input.page - 1) * input.pageSize,
           take: input.pageSize,
         }),
         this.db.order.count({ where }),
-        this.db.order.count(),
-        this.db.order.count({ where: { status: { notIn: terminalStatuses } } }),
-        this.db.order.count({ where: { status: "PACKED" } }),
+        this.db.order.count({ where: period }),
+        this.db.order.count({ where: { ...period, status: { notIn: terminalStatuses } } }),
+        this.db.order.count({ where: { ...period, status: "PACKED" } }),
         this.db.order.aggregate({
-          where: { status: { notIn: ["CANCELLED", "FAILED"] } },
+          where: { ...period, status: { notIn: ["CANCELLED", "FAILED"] } },
           _sum: { total: true },
         }),
       ]);

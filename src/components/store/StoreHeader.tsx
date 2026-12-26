@@ -1,3 +1,4 @@
+import { PublicContacts } from "./PublicContacts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "@/lib/navigation";
 import { AnimatePresence, MotionConfig } from "motion/react";
@@ -352,7 +353,7 @@ export function StoreFooter() {
             <span>{store.businessAddress || BRAND.address}</span>
             <span>Established {BRAND.established}</span>
             {store.fssaiLicense && <span>FSSAI Reg. No. {store.fssaiLicense}</span>}
-            <a href={`mailto:${BRAND.email}`}>{BRAND.email}</a>
+            <PublicContacts all />
           </p>
         </div>
         <div className="footer-links">

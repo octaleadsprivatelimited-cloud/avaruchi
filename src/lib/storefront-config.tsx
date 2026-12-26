@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link } from "@/lib/navigation";
 import { commerceApi } from "./commerce-api";
+import { publicContacts } from "../../commerce-api/src/public-contacts";
 import { BRAND } from "./brand";
 
 export type StorefrontConfig = {
@@ -11,6 +12,8 @@ export type StorefrontConfig = {
   primaryColor: string; accentColor: string; backgroundColor: string;
   currency: string; locale: string; supportEmail: string; supportPhone: string;
   whatsappUrl: string;
+  showSupportEmail?: boolean; showSupportPhone?: boolean; showWhatsApp?: boolean;
+  primaryContact?: "email" | "phone" | "whatsapp";
   freeShippingThreshold: number; announcement: string; footerTagline: string;
   manualDeliveryEnabled: boolean; deliveryCharge: number; deliveryMinDays: number; deliveryMaxDays: number; deliveryEstimateBasis: "ORDER" | "DISPATCH"; settingsLoaded?: boolean;
   weightBasedDelivery: { threshold: number; chargePerKg: number } | null;
@@ -35,7 +38,7 @@ const StorefrontContext = createContext(defaultStorefrontConfig);
 const StorefrontProviderContext = createContext(false);
 export const storefrontUpdatedEvent = "avaruchi_commerce:storefront-updated";
 export function publishStorefrontConfig(value: StorefrontConfig) {
-  window.dispatchEvent(new CustomEvent(storefrontUpdatedEvent, { detail: value }));
+  window.dispatchEvent(new CustomEvent(storefrontUpdatedEvent, { detail: publicContacts(value) }));
   try { localStorage.setItem("avaruchi_commerce_storefront_revision", crypto.randomUUID()); } catch { /* Focus and periodic refresh still work when storage is unavailable. */ }
 }
 export function StorefrontProvider({ children, initialConfig }: { children: ReactNode; initialConfig?: StorefrontConfig | null }) {

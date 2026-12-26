@@ -18,15 +18,15 @@ export const productInformation = [
   "Aavaruchi is a celebration of memories, traditions, and the comforting flavours that connect us to our roots. One taste, and your heart feels at home again.",
 ] as const;
 
-export const aavaruchiFaq = [
-  ["Where are you located?", "We are located in Hyderabad, Telangana, India."],
+export const aavaruchiFaq = (address: string) => [
+  ["Where are you located?", `We are located at ${address}.`],
   ["How long does delivery take once an order is placed?", "We generally take around 3 days to dispatch your order by courier. Delivery typically takes 4–5 days from placing the order, depending on courier availability, your location, and product freshness."],
-  ["Where do you ship from?", "All our products are shipped from Hyderabad, Telangana."],
+  ["Where do you ship from?", `All our products are shipped from ${address}.`],
   ["What pack sizes are available?", "Select the available pack size shown on each product page. Sizes vary by product. The price and availability are shown beside each pack option."],
   ["Where are the pickles made?", "Our pickles are lovingly prepared in Hyderabad using traditional homemade methods. Every batch is handcrafted in a home kitchen with the support of family members — never in factories or mass-production units."],
   ["Where do the recipes come from?", "Our recipes are treasured family traditions passed down across generations from families rooted in Guntur."],
   ["Can the spice levels be customised?", "Yes. For seasonal products, we can customise spice and ingredient levels for bulk orders of 5 kg or more. Please give us around 10 days’ notice for these special preparations."],
-  ["Do you cater to parties and family functions?", "Absolutely! We can prepare customised quantities and packaging suitable for gatherings, celebrations, and special occasions. Email contact@aavaruchi.in to discuss your requirements."],
+  ["Do you cater to parties and family functions?", "Absolutely! We can prepare customised quantities and packaging suitable for gatherings, celebrations, and special occasions.", "contact"],
   ["Can we get discounts on bulk or group orders?", "Yes. For large combined orders shipped to a single location, we offer special discounts or complimentary products based on the order quantity. Contact us before ordering for the available options."],
   ["What oil do you use?", "For our Aavaruchi varieties, we use premium-quality sesame oil sourced directly from traditional Gaanuga oil mills to preserve authentic taste and quality. Check each product’s ingredients for its specific recipe."],
 ] as const;

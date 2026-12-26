@@ -184,11 +184,23 @@ describe("commerce API", () => {
     const saved = await request("/api/v1/admin/storefront-config", {
       method: "PUT",
       headers: { authorization: `Bearer ${adminToken}` },
-      body: JSON.stringify(updated),
+      body: JSON.stringify({
+        ...updated, supportEmail: "store@example.org", supportPhone: "+919876543210",
+        whatsappUrl: "https://wa.me/919876543210", showSupportPhone: false,
+        showSupportEmail: false, showWhatsApp: false, primaryContact: "phone",
+      }),
     });
     expect(saved.status).toBe(200);
     const branded = await request("/api/v1/storefront/config");
     expect(branded.body.data.storeName).toBe("Customer Store");
+    expect(branded.body.data).toMatchObject({ supportEmail: "", supportPhone: "", whatsappUrl: "" });
+    const privateContacts = await request("/api/v1/admin/storefront-config", {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(privateContacts.body.data).toMatchObject({
+      supportEmail: "store@example.org", supportPhone: "+919876543210",
+      whatsappUrl: "https://wa.me/919876543210", primaryContact: "phone",
+    });
     const firstTenant = await request("/api/v1/admin/storefront-config", {
       method: "PUT",
       headers: { authorization: `Bearer ${adminToken}` },
@@ -1405,6 +1417,18 @@ describe("commerce API", () => {
       total: 1,
       totalPages: 1,
     });
+    const placed = new Date(dto.createdAt).getTime();
+    const day = (offset: number) => new Date(placed + 19800000 + offset * 86400000).toISOString().slice(0, 10);
+    const filterOrders = (params: string) => request(
+      `/api/v1/admin/orders?search=${encodeURIComponent(order.number)}&${params}`,
+      { headers: { authorization: `Bearer ${adminToken}` } },
+    );
+    const sameDay = await filterOrders(`from=${day(0)}&to=${day(0)}&sort=oldest&status=SHIPPED`);
+    expect(sameDay.body.data.items.map((item: { id: string }) => item.id)).toEqual([order.id]);
+    expect((await filterOrders(`to=${day(-1)}`)).body.data.items).toEqual([]);
+    expect((await filterOrders(`from=${day(1)}`)).body.data.items).toEqual([]);
+    expect((await filterOrders("from=2026-02-30")).status).toBe(400);
+    expect((await filterOrders(`from=${day(1)}&to=${day(0)}`)).status).toBe(400);
     const invalidPagination = await request(
       "/api/v1/admin/orders?pageSize=101",
       { headers: { authorization: `Bearer ${adminToken}` } },

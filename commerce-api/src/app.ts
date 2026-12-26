@@ -1,3 +1,4 @@
+import { publicContacts } from "./public-contacts.js";
 import { CashfreePaymentProvider, verifyCashfreeSignature } from "./cashfree.js";
 import crypto from "node:crypto";
 import express from "express";
@@ -858,7 +859,7 @@ export async function createApp(overrides?: {
     );
   };
   app.get("/api/v1/storefront/config", async (req, res) =>
-    ok(res, await readStorefront(requestHostname(req))),
+    ok(res, publicContacts(await readStorefront(requestHostname(req)))),
   );
   const lookupPostalCode = createPostalLookup(overrides?.providerRequest || fetch);
   app.get("/api/v1/postal-codes/:postalCode", limiter(30, 60_000), async (req, res) =>
@@ -3436,7 +3437,23 @@ export async function createApp(overrides?: {
       if (requestedStatus && !allowedStatuses.has(requestedStatus))
         throw new AppError(400, "INVALID_ORDER_STATUS", "Unknown order status filter");
 
-      const allOrders = persistence ? [] : [...store.orders.values()];
+      const parseDay = (value: unknown) => {
+        if (value === undefined) return undefined;
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)
+          || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)
+          throw new AppError(400, "INVALID_DATE", "Use a valid order date");
+        return new Date(value + "T00:00:00+05:30");
+      };
+      const from = parseDay(req.query.from);
+      const end = parseDay(req.query.to);
+      if (from && end && from > end)
+        throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
+      const until = end && new Date(end.getTime() + 86400000);
+      const oldest = req.query.sort === "oldest";
+      const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
+        const placed = new Date(order.createdAt);
+        return (!from || placed >= from) && (!until || placed < until);
+      });
       const matches = (order: (typeof allOrders)[number]) => {
         if (requestedStatus && order.status !== requestedStatus) return false;
         if (!search) return true;
@@ -3460,13 +3477,13 @@ export async function createApp(overrides?: {
             .filter(matches)
             .sort(
               (left, right) =>
-                right.createdAt.localeCompare(left.createdAt) ||
-                right.id.localeCompare(left.id),
+                (oldest ? -1 : 1) * (right.createdAt.localeCompare(left.createdAt) ||
+                right.id.localeCompare(left.id)),
             );
       const persisted = persistence
         ? await persistence.listAdminOrdersPage({
             page,
-            pageSize,
+            pageSize, from, until, oldest,
             search: search || undefined,
             status: requestedStatus
               ? (requestedStatus as Parameters<PrismaPersistence["listAdminOrdersPage"]>[0]["status"])
@@ -3478,7 +3495,7 @@ export async function createApp(overrides?: {
         : memoryFiltered.slice((page - 1) * pageSize, page * pageSize);
       for (const order of selectedOrders) store.orders.set(order.id, order);
       const filteredTotal = persisted?.filteredTotal ?? memoryFiltered.length;
-      const terminalStatuses = new Set(["CANCELLED", "FAILED", "REFUNDED"]);
+      const terminalStatuses = new Set(["CANCELLED", "FAILED", "REFUNDED", "DELIVERED", "RETURNED"]);
       const summary =
         persisted?.summary ||
         {
@@ -4875,5 +4892,5 @@ export async function createApp(overrides?: {
   );
   app.use(notFound);
   app.use(errorHandler);
-  return { app, store, config, persistence, readStorefront, refreshCatalog };
+  return { app, store, config, persistence, readStorefront: async (hostname: string) => publicContacts(await readStorefront(hostname)), refreshCatalog };
 }
