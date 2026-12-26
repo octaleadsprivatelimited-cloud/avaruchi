@@ -1248,7 +1248,16 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
                   <button
                     type="button"
                     className={order.id === selectedId ? "active" : ""}
-                    onClick={() => setSelectedId(order.id)}
+                    onClick={() => {
+                      setSelectedId(order.id);
+                      if (window.matchMedia("(max-width: 900px)").matches) {
+                        requestAnimationFrame(() => {
+                          const detail = document.querySelector<HTMLElement>(".admin-order-detail");
+                          detail?.focus({ preventScroll: true });
+                          detail?.scrollIntoView({ block: "start" });
+                        });
+                      }
+                    }}
                     aria-pressed={order.id === selectedId}
                   >
                     <span><b>{order.number}</b><small>{orderDate(order.createdAt)}</small></span>
@@ -1404,6 +1413,11 @@ function AdminOrderDetail({
 
   return (
     <article className="admin-order-detail" aria-label="Order details" tabIndex={0}>
+      <button type="button" className="mobile-orders-back" onClick={() => {
+        const list = document.querySelector<HTMLElement>(".admin-order-list");
+        list?.focus({ preventScroll: true });
+        list?.scrollIntoView({ block: "start" });
+      }}>← Back to orders</button>
       <header>
         <div>
 

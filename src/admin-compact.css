@@ -102,3 +102,79 @@
     & .settings-sections button {padding-inline:9px}
   }
 }
+
+.portal .mobile-orders-back {display:none}
+@media (max-width: 900px) {
+  .portal .portal-main > main[data-admin-page] {
+    min-width:0;max-width:100%;
+    padding:8px 10px calc(16px + env(safe-area-inset-bottom));
+    & :is(.table-wrap,.catalog-table-wrap,.ops-table-wrap,.ops-ticket-list,.integration-provider-grid,
+        .coupon-list,.combo-admin-list,.acquisition-panel,.ops-segments,.integration-tabs) {
+      overscroll-behavior-x:contain;
+      overscroll-behavior-y:auto;
+      touch-action:pan-x pan-y pinch-zoom;
+    }
+    & :is(.admin-order-detail,.inventory-detail,.combo-editor,.coupon-editor) {
+      scroll-margin-top:calc(64px + env(safe-area-inset-top));
+    }
+    & .mobile-orders-back {display:inline-flex;align-items:center;min-height:38px;font-size:14px;color:#28523d;font-weight:600}
+    & .admin-order-list {max-height:min(36dvh,300px);scroll-margin-top:calc(68px + env(safe-area-inset-top))}
+    & .admin-order-detail {padding:10px}
+    & .admin-order-actions {flex-wrap:wrap;gap:6px}
+    & .admin-order-actions>div:last-child {justify-content:start}
+    & :is(.admin-order-detail,.ops-panel,.integration-provider,.coupon-editor,.form-panel) {overflow-wrap:anywhere;min-width:0}
+    & :is(.catalog-tabs,.integration-tabs,.ops-segments,.marketing-tabs) {flex-wrap:nowrap;overflow-x:auto;max-width:100%}
+    & :is(.catalog-tabs,.integration-tabs,.ops-segments,.marketing-tabs) button {flex:none;white-space:nowrap}
+    & :is(.ops-table-wrap,.catalog-table-wrap,.table-wrap,.ops-ticket-list) {scroll-padding-top:42px}
+    & .inventory-layout .catalog-table-wrap {max-height:min(43dvh,340px)}
+    & .order-period-shortcuts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+    & .order-period-shortcuts button {min-height:36px;padding:4px 2px;font-size:12px}
+    & .order-range {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    & .order-range input {display:block;margin:4px 0 0;padding:4px;width:100%;min-width:0;min-height:40px}
+    & .order-filter-bar {gap:6px;padding:7px}
+    & .order-filter-bar select {padding-inline:5px}
+    & .admin-order-summary {gap:5px 12px}
+    & .admin-order-list>button {min-height:54px}
+    & :is(.admin-order-list,.combo-admin-list) button {scroll-margin-block:12px}
+  }
+}
+@media (max-width:700px) {
+  .portal .portal-main:has(> main[data-admin-page]) > header {
+    height:calc(54px + env(safe-area-inset-top));min-height:54px;
+    padding:env(safe-area-inset-top) 10px 0;
+  }
+  .portal .portal-main > main[data-admin-page]:not([data-admin-page="Orders"]) {
+    & .catalog-toolbar {
+      display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) 42px;
+      gap:6px;padding:7px;
+    }
+    & .catalog-toolbar>label:first-child {grid-column:1/-1;min-width:0;height:40px}
+    & .catalog-toolbar :is(input,select,button) {min-width:0;max-width:100%}
+    & .catalog-toolbar select {width:100%;padding-inline:4px;font-size:13px;height:42px}
+    & .catalog-toolbar .catalog-refresh {width:42px;height:42px;min-height:42px}
+    & .inventory-toolbar {grid-template-columns:minmax(0,1fr) auto}
+    & .inventory-toolbar .inventory-low-filter {grid-column:1;min-height:38px}
+    & .catalog-tabs {padding:0 4px;gap:2px;justify-content:space-between;margin:0}
+    & .catalog-tabs button {padding-inline:6px;font-size:12px;min-height:40px}
+    & .catalog-actions {gap:5px;justify-content:space-between}
+    & .catalog-actions :is(a,button) {padding:6px;min-height:40px;gap:3px;font-size:12px}
+    & .catalog-actions > .catalog-csv-import:not(:has(.catalog-import-panel)) {width:auto}
+    & .catalog-actions > .catalog-csv-import > button svg {display:none}
+    & :is(.catalog-summary,.ops-metrics,.integration-summary,.metric-grid) {padding:6px 9px;gap:5px 8px;margin-bottom:8px}
+    & :is(.catalog-summary,.ops-metrics,.integration-summary,.metric-grid) :is(b,h3) {font-size:15px}
+    & .catalog-browser .catalog-table-wrap {max-height:max(250px,100dvh - 355px)}
+    & .combo-admin-list {max-height:min(34dvh,270px);scroll-padding-top:50px}
+    & .combo-admin-list>button:not(.combo-new) {padding:7px 9px}
+    & .combo-admin-list>button:not(.combo-new) span {display:inline;margin-right:8px}
+    & .combo-admin-list>button:not(.combo-new) small {display:inline;font-size:12px}
+    & .combo-editor-fields {grid-template-columns:minmax(0,1fr);gap:0}
+    & :is(.combo-editor,.form-panel,.coupon-list,.coupon-editor,.campaign-editor,.integration-provider) {padding:10px}
+    & .settings-sections {gap:4px;display:flex;flex-wrap:wrap}
+    & .settings-sections button {flex:1 0 auto;min-height:40px;font-size:13px}
+    & .form-panel .form-row {padding-inline:0;gap:6px;min-width:0}
+    & .form-panel label {font-size:13px}
+    & .ops-toolbar {gap:6px;padding:8px}
+    & .integration-provider-grid {max-height:none;overflow:visible}
+    & .acquisition-panel {max-height:none;overflow:visible}
+  }
+}
