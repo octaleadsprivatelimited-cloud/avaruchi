@@ -694,7 +694,7 @@ export function AdminPortal() {
         ) : customerOperations ? (
           <AdminCustomerOperations module={active as CustomerOperationsTab} />
         ) : (
-          <ModuleView module={active} onNavigate={handleNavigate} />
+          <ModuleView key={active} module={active} onNavigate={handleNavigate} />
         )}
       </PortalShell>
     </>
@@ -1643,7 +1643,7 @@ function ModuleView({ module, onNavigate }: { module: string; onNavigate: (tab: 
       </div>
       {module === "Analytics" && <AdminAcquisitionPanel onNavigate={onNavigate} />}
       {loadError ? <p className="settings-error" role="alert"><AlertTriangle />{loadError}<button type="button" onClick={() => void load()}>Try again</button></p> : null}
-      <section className="panel orders">
+      {module !== "Analytics" && (<section className="panel orders">
         <div className="panel-head">
           <div>
             <h2>{module} records</h2>
@@ -1654,8 +1654,8 @@ function ModuleView({ module, onNavigate }: { module: string; onNavigate: (tab: 
         {loading ? <div className="module-empty"><RefreshCw className="spin" /><h3>Loading live records…</h3></div> : records.length ? <div className="table-wrap"><table><thead><tr>{Object.keys(records[0]).slice(0, 7).map(key => <th key={key}>{key.replace(/([A-Z])/g, " $1")}</th>)}{module === "Payments" ? <th>Action</th> : null}</tr></thead><tbody>{records.map((record, index) => {
           const paymentId = String(record.id || "");
           return <tr key={String(record.id || record.variantId || index)}>{Object.entries(record).slice(0, 7).map(([key, value]) => <td key={key}>{formatAdminCell(key, value)}</td>)}{module === "Payments" ? <td><button className="secondary" type="button" disabled={!paymentId || !record.externalId || Boolean(reconcilingId)} onClick={() => void reconcilePayment(paymentId)}>{reconcilingId === paymentId ? <RefreshCw className="spin" /> : <RefreshCw />}{reconcilingId === paymentId ? "Checking…" : "Reconcile"}</button></td> : null}</tr>;
-        })}</tbody></table></div> : isShipping ? <div className="module-empty"><Truck /><h3>Fulfilment is managed from orders</h3><p>Create shipments on paid or confirmed orders, and configure courier credentials in Integrations.</p><div><button className="primary" type="button" onClick={() => onNavigate("Orders")}>Open orders</button><button className="secondary" type="button" onClick={() => onNavigate("Integrations")}>Configure couriers</button></div></div> : module === "Analytics" && analytics ? <div className="module-empty compact"><BarChart3 /><h3>Analytics are live</h3><p>Values above are calculated from current orders and customers, without sample data.</p></div> : <div className="module-empty"><Search /><h3>No {module.toLowerCase()} found</h3><p>New records will appear here automatically.</p></div>}
-      </section>
+        })}</tbody></table></div> : isShipping ? <div className="module-empty"><Truck /><h3>Fulfilment is managed from orders</h3><p>Create shipments on paid or confirmed orders, and configure courier credentials in Integrations.</p><div><button className="primary" type="button" onClick={() => onNavigate("Orders")}>Open orders</button><button className="secondary" type="button" onClick={() => onNavigate("Integrations")}>Configure couriers</button></div></div> : <div className="module-empty"><Search /><h3>No {module.toLowerCase()} found</h3><p>New records will appear here automatically.</p></div>}
+      </section>)}
     </div>
   );
 }

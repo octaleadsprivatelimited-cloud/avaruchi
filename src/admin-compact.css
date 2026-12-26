@@ -72,7 +72,14 @@
   & .integration-mode-banner {padding:10px 12px;margin-bottom:10px}
   & .ops-ticket-row {padding-block:10px}
   & .coupon-list article {padding-block:8px}
+  & .acquisition-panel {max-height:max(320px,100dvh - 275px);overflow:auto;overscroll-behavior:contain}
+  & .acquisition-panel p {margin:6px 0}
+  & .acquisition-panel h3 {margin:14px 0 6px}
+  & .catalog-browser .catalog-table-wrap {max-height:max(265px,100dvh - 390px)}
   @media(min-width:951px) {
+    & .campaign-edit-fields, & .branding-settings-fields {
+      max-height:max(330px,100dvh - 285px);overflow:auto;overscroll-behavior:contain;min-width:0;
+    }
     & .combo-admin-layout {grid-template-rows:minmax(0,1fr);height:var(--pane);align-items:stretch}
     & .combo-admin-layout>:is(.combo-editor,.combo-admin-list) {max-height:none;margin:0}
     & :is(.combo-editor,.inventory-detail,.coupon-editor) {overflow:auto;min-height:0;overscroll-behavior:contain}
