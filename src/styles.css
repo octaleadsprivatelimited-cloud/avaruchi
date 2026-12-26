@@ -414,12 +414,13 @@
 .store-coupon-entry small[role=alert]{color:#a33c26}
 
 
-.order-summary,.order-period-shortcuts,.order-range,.order-default {
+.avaruchi-ui main:has(> .admin-orders-workspace) {padding-block:12px}
+.admin-order-summary,.order-period-shortcuts,.order-range,.order-default {
   display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;
 }
-.order-summary {column-gap:20px;color:var(--p-muted)}
-.order-summary b {color:#203e30;font-size:16px;margin-left:4px}
-.order-summary button.secondary {margin-left:auto;min-height:32px;height:32px;padding:0 10px}
+.admin-order-summary {column-gap:20px;color:var(--p-muted)}
+.admin-order-summary b {color:#203e30;font-size:16px;margin-left:4px}
+.admin-order-summary button.secondary {margin-left:auto;min-height:32px;height:32px;padding:0 10px}
 .order-period {margin:8px 0 10px}
 .order-period-shortcuts {gap:4px}
 .order-period-shortcuts button {
@@ -451,12 +452,12 @@
   .order-filter-bar label {grid-column:1/-1}
   .order-filter-bar>small {display:none}
   .order-period-shortcuts button {padding:6px 8px}
-  .order-summary {column-gap:12px}
-  .order-summary b {font-size:14px}
+  .admin-order-summary {column-gap:12px}
+  .admin-order-summary b {font-size:14px}
 }
 @media (min-width: 901px) {
   .admin-order-layout {
-    height: clamp(320px, 100dvh - 310px, 900px);
+    height: clamp(320px, 100dvh - 335px, 900px);
     min-height: 0;
     grid-template-rows: minmax(0, 1fr);
   }

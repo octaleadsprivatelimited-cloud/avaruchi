@@ -1159,7 +1159,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
 
   return (
     <div className="admin-orders-workspace">
-      <div className="order-summary" aria-label="Totals for selected dates" role="group">
+      <div className="admin-order-summary" aria-label="Totals for selected dates" role="group">
         <span>Orders <b>{summary.totalOrders}</b></span>
         <span>Active <b>{summary.activeCount}</b></span>
         <span>Ready to ship <b>{summary.readyToShip}</b></span>
