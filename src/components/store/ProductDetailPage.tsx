@@ -1,3 +1,4 @@
+import { PersonalizedRecommendations } from "@/lib/promotions";
 import { productRouteKey } from "@/lib/product-url";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@/lib/navigation";
@@ -323,6 +324,7 @@ export function ProductDetailPage() {
         </section>
 
       </main>
+      <PersonalizedRecommendations key={product.id} products={products} />
     </StorePage>
   );
 }

@@ -1,6 +1,5 @@
-import { CatalogImage } from "@/components/store/CatalogImage";
-import { mapProduct, type StoreProduct } from "./store-products";
-import { productPath } from "./product-url";
+import { ReferenceProductCard } from "@/components/store/ReferencePrimitives";
+import type { Product } from "@/data/commerce";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "@/lib/navigation";
 import { X } from "lucide-react";
@@ -82,7 +81,7 @@ export function PromotionsProvider({ children }: { children: ReactNode }) {
     close();
   };
   const visiblePopup = config.welcomePopupEnabled && canShowOfferOnPath(pathname) ? popup : null;
-  return <Context.Provider value={config}>{children}<PersonalizedRecommendations />{visiblePopup && <>
+  return <Context.Provider value={config}>{children}{visiblePopup && <>
     <button className="promo-backdrop" aria-label="Close offer" onClick={close} />
     <section className="promo-popup" role="dialog" aria-modal="true" aria-label={visiblePopup.headline}>
       <button aria-label="Close offer" onClick={close}><X /></button><small>Special offer</small><h2>{visiblePopup.headline}</h2><p>{visiblePopup.body}</p>{visiblePopup.couponCode && <strong>{visiblePopup.couponCode}</strong>}<a href={visiblePopup.buttonUrl} onClick={claim}>{visiblePopup.buttonLabel}</a>
@@ -115,33 +114,23 @@ export function CampaignSlot({ placement }: { placement: Banner["placement"] }) 
   return <>{(placement === "HOME_HERO" ? banners.slice(0, 1) : banners).map(item => <CampaignBanner item={item} modal={placement === "HOME_HERO"} key={item.id} />)}</>;
 }
 export function recordProductSignal(productId:string,category:string){try{const ids=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]") as string[],cats=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]") as string[];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify([productId,...ids.filter(x=>x!==productId)].slice(0,30)));localStorage.setItem("avaruchi-commerce-viewed-categories",JSON.stringify([category,...cats].slice(0,30)))}catch{/* Browsing signals are optional when storage is unavailable. */}}
-export function useRecommendations(limit=4){const [items,setItems]=useState<Array<{product:StoreProduct;reason:string}>>([]);useEffect(()=>{let viewedProductIds:string[]=[],categories:string[]=[];try{viewedProductIds=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]");const current=window.location.pathname.match(/^\/product\/(.+)$/)?.[1];if(current&&!viewedProductIds.includes(current)){viewedProductIds=[current,...viewedProductIds];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify(viewedProductIds.slice(0,30)))}categories=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]")}catch{/* Recommendations continue without local browsing history. */}commerceApi<typeof items>("/api/v1/storefront/recommendations",{method:"POST",body:JSON.stringify({viewedProductIds,cartProductIds:[],categories,limit})}).then(setItems).catch(()=>undefined)},[limit]);return useMemo(()=>items,[items])}
+export function useRecommendations(limit=4){const [items,setItems]=useState<Array<{product:{id:string};reason:string}>>([]);useEffect(()=>{let viewedProductIds:string[]=[],categories:string[]=[];try{viewedProductIds=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]");const current=window.location.pathname.match(/^\/product\/(.+)$/)?.[1];if(current&&!viewedProductIds.includes(current)){viewedProductIds=[current,...viewedProductIds];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify(viewedProductIds.slice(0,30)))}categories=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]")}catch{/* Recommendations continue without local browsing history. */}commerceApi<typeof items>("/api/v1/storefront/recommendations",{method:"POST",body:JSON.stringify({viewedProductIds,cartProductIds:[],categories,limit})}).then(setItems).catch(()=>undefined)},[limit]);return useMemo(()=>items,[items])}
 
-export function PersonalizedRecommendations() {
+export function PersonalizedRecommendations({ products }: { products: Product[] }) {
   const items = useRecommendations(4);
-  const { pathname } = useLocation();
-  if (!pathname.startsWith("/product/") || !items.length) return null;
-  const currency = new Intl.NumberFormat("en-IN", {
-    style: "currency", currency: "INR", maximumFractionDigits: 0,
+  // Match the live catalog used by the cart, including current pack availability.
+  const cards = items.flatMap(({ product, reason }, index) => {
+    const current = products.find(item => item.id === product.id);
+    return current ? [
+      <ReferenceProductCard key={current.id} product={current} index={index} reason={reason} />,
+    ] : [];
   });
+  if (!cards.length) return null;
   return (
-    <section className="personalized-products">
+    <section className="personalized-products" aria-label="Picked for you">
       <small>Picked for you</small>
       <h2>Inspired by what you viewed</h2>
-      <div>
-        {items.map(({ product, reason }, index) => {
-          const { image, imageAlt } = mapProduct(product, index);
-          return (
-            <a href={productPath(product)} key={product.id}>
-              <CatalogImage src={image} alt={imageAlt || product.name} decoding="async" />
-              <span>{product.category}</span>
-              <strong>{product.name}</strong>
-              <small>{reason}</small>
-              <b>{currency.format(product.variants[0]?.price || 0)}</b>
-            </a>
-          );
-        })}
-      </div>
+      <div className="product-grid">{cards}</div>
     </section>
   );
 }

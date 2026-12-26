@@ -59,7 +59,9 @@ export function ProductPhoto({
 export function ReferenceProductCard({
   product,
   index = 0,
+  reason,
 }: {
+  reason?: string;
   product: Product;
   index?: number;
 }) {
@@ -136,11 +138,13 @@ export function ReferenceProductCard({
           )}
         </span>
       </div>
+      {reason ? <small className="recommendation-reason">{reason}</small> : (
       <p className="product-subtitle">
         {product.specifications?.Subtitle ||
           product.description ||
           "A familiar flavour for your table."}
       </p>
+      )}
       <div className="product-actions">
         <label className="sr-only" htmlFor={selectId}>
           Pack size for {product.name}
