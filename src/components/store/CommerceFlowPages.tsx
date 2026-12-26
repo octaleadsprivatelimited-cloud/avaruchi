@@ -282,6 +282,7 @@ export function CartPage() {
         )}
       </main>
       <PersonalizedRecommendations
+        limit={2}
         products={cart.products}
         cartProductIds={cart.items.map(item => item.productId)}
       />

@@ -140,11 +140,12 @@ export function useRecommendations(limit = 4, cartProductIds: string[] = []) {
   return items;
 }
 
-export function PersonalizedRecommendations({ products, cartProductIds = [] }: {
+export function PersonalizedRecommendations({ products, cartProductIds = [], limit = 4 }: {
   products: Product[];
+  limit?: number;
   cartProductIds?: string[];
 }) {
-  const items = useRecommendations(4, cartProductIds);
+  const items = useRecommendations(limit, cartProductIds);
   // Match the live catalog used by the cart, including current pack availability.
   const cards = items.flatMap(({ product, reason }, index) => {
     if (cartProductIds.includes(product.id)) return [];

@@ -23,3 +23,13 @@
   .personalized-products h2 { font-size: 24px; margin: 6px 0 14px; }
   .personalized-products .recommendation-reason { margin: 0 5px 8px; }
 }
+
+@media (min-width: 701px) {
+  .avaruchi-ui.reference-store .cart-page + .personalized-products .product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 640px;
+    margin-inline: auto;
+  }
+  .cart-page + .personalized-products { text-align: center; }
+  .cart-page + .personalized-products .product-card { text-align: left; }
+}
