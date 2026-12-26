@@ -48,6 +48,13 @@ try {
       await delay(25);
     }
   }
+  for (const [country, us] of [['US', true], ['IN', false], ['XX', null], ['', null]]) {
+    const region = await fetch(`http://127.0.0.1:${port}/delivery-region`, {
+      headers: country ? { 'cf-ipcountry': country } : {},
+    });
+    assert.match(region.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(await region.json(), { us });
+  }
   assert.ok(response, 'Hostinger must receive a listening port within three seconds, even while MySQL is unresponsive');
   assert.equal(response.status, 503, 'an uninitialized app must never report readiness');
   assert.equal(response.headers.get('cache-control'), 'no-store');

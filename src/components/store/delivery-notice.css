@@ -1,0 +1,20 @@
+html:has(.us-delivery[open]) { overflow: hidden; }
+dialog.us-delivery {
+  width: min(420px, 92vw);
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: clamp(18px, 5vw, 28px);
+  border: 0;
+  border-radius: 16px;
+  background: #fcfbf6;
+  color: #30352c;
+  box-shadow: 0 18px 60px #10251740;
+}
+.us-delivery::backdrop { background: #11281dc2; }
+.us-delivery h2 { margin: 0 30px 14px 0; font: bold 24px/1.18 Georgia, serif; color: #173f2b; }
+.us-delivery p { margin: 12px 0; font-size: 16px; line-height: 1.5; }
+.us-delivery a { text-decoration: underline; font-weight: 600; color: #173f2b; }
+.us-delivery .us-close { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; font-size: 26px; }
+.us-delivery .us-ok { width: 100%; margin-top: 6px; min-height: 46px; border-radius: 8px; background: #173f2b; color: white; font-weight: 600; }

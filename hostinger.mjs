@@ -44,6 +44,14 @@ const server = createServer(async (req, res) => {
   }
   const path = new URL(req.url || '/', origin).pathname;
   if (!['/health', '/ready'].includes(path) && !authorizeCommerceProxy(req, res, { secret: process.env.AVARUCHI_PROXY_SECRET, origin })) return;
+  // Advisory only. Never use location hints for pricing or authorization.
+  if (path === '/delivery-region' && req.method === 'GET') {
+    const country = [req.headers['cf-ipcountry'], req.headers['x-country-code'], req.headers['x-geoip-country-code']]
+      .find(value => typeof value === 'string' && /^[A-Z]{2}$/.test(value) && value !== 'XX');
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' });
+    res.end(JSON.stringify({ us: country ? country === 'US' : null }));
+    return;
+  }
   if (!ready && path !== '/ready' && path !== '/health') {
     // New Hostinger workers can receive traffic during initialization. Hold the
     // first customer request briefly instead of showing a cold-start error page.

@@ -1,3 +1,4 @@
+import { DeliveryNotice } from "./components/store/DeliveryNotice";
 import { Component, Suspense, useEffect, type ReactNode } from "react";
 import { Route, Routes, useLocation, useParams } from "react-router";
 import {
@@ -200,6 +201,7 @@ export default function App({
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </Suspense>
+            <DeliveryNotice />
             <AnalyticsConsent />
           </PromotionsProvider>
         </StoreDataContext.Provider>
