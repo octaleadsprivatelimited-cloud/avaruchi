@@ -1,5 +1,5 @@
 /* Keep these layout rules out of the customer portal and the order editor. */
-.avaruchi-ui .portal-main > main[data-admin-page]:not([data-admin-page="Orders"]) {
+.portal .portal-main > main[data-admin-page]:not([data-admin-page="Orders"]) {
   padding-block: 12px 16px;
   --pane: max(320px, 100dvh - 184px);
   & :is(.catalog-heading,.integration-heading,.ops-heading,.coupon-admin>.editor-top,.combo-admin-heading,.module-refresh,.catalog-actions) {
