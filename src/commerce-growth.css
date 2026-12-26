@@ -10,3 +10,21 @@
 .campaign-popup .campaign-popup-close svg{width:19px;height:19px}
 @media(max-width:700px){.campaign-banner.campaign-popup{min-height:300px;padding:48px 25px 30px}.campaign-popup .campaign-popup-close{right:10px;top:10px}}
 .campaign-edit-fields{border:0;padding:0;margin:0;min-width:0}.campaign-editor .welcome-popup-toggle{display:flex!important;flex-direction:row!important;align-items:center;justify-content:flex-start;gap:12px!important;min-height:44px;font-size:14px!important;font-weight:600;text-align:left}.campaign-editor .welcome-popup-toggle input{width:20px!important;height:20px!important;min-height:20px!important;margin:0;padding:0;flex:none;accent-color:#173f2b}.welcome-popup-toggle~p{max-width:72ch;font-size:13px;line-height:1.6;margin:12px 0 0}.campaign-edit-fields:disabled{opacity:.7}.promo-popup>button,.campaign-popup .campaign-popup-close{min-width:44px;min-height:44px}
+
+.personalized-products a { min-width: 0; padding: 12px; overflow-wrap: anywhere; }
+.personalized-products a > img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #faf8f2;
+  margin-bottom: 12px;
+}
+.personalized-products a > b { padding-top: 10px; font-size: 14px; }
+@media (max-width: 700px) {
+  .personalized-products { padding: 22px 12px; }
+  .personalized-products h2 { font-size: 24px; margin: 6px 0 14px; }
+  .personalized-products > div { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .personalized-products a { padding: 8px; }
+  .personalized-products a > strong { margin-top: 5px; font-size: 16px; }
+}

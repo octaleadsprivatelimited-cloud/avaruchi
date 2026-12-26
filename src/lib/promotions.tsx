@@ -1,3 +1,5 @@
+import { CatalogImage } from "@/components/store/CatalogImage";
+import { mapProduct, type StoreProduct } from "./store-products";
 import { productPath } from "./product-url";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "@/lib/navigation";
@@ -113,5 +115,33 @@ export function CampaignSlot({ placement }: { placement: Banner["placement"] }) 
   return <>{(placement === "HOME_HERO" ? banners.slice(0, 1) : banners).map(item => <CampaignBanner item={item} modal={placement === "HOME_HERO"} key={item.id} />)}</>;
 }
 export function recordProductSignal(productId:string,category:string){try{const ids=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]") as string[],cats=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]") as string[];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify([productId,...ids.filter(x=>x!==productId)].slice(0,30)));localStorage.setItem("avaruchi-commerce-viewed-categories",JSON.stringify([category,...cats].slice(0,30)))}catch{/* Browsing signals are optional when storage is unavailable. */}}
-export function useRecommendations(limit=4){const [items,setItems]=useState<Array<{product:{id:string;slug:string;name:string;category:string;variants:Array<{price:number}>};reason:string}>>([]);useEffect(()=>{let viewedProductIds:string[]=[],categories:string[]=[];try{viewedProductIds=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]");const current=window.location.pathname.match(/^\/product\/(.+)$/)?.[1];if(current&&!viewedProductIds.includes(current)){viewedProductIds=[current,...viewedProductIds];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify(viewedProductIds.slice(0,30)))}categories=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]")}catch{/* Recommendations continue without local browsing history. */}commerceApi<typeof items>("/api/v1/storefront/recommendations",{method:"POST",body:JSON.stringify({viewedProductIds,cartProductIds:[],categories,limit})}).then(setItems).catch(()=>undefined)},[limit]);return useMemo(()=>items,[items])}
-export function PersonalizedRecommendations(){const items=useRecommendations(4),show=typeof window!=="undefined"&&window.location.pathname.startsWith("/product/");if(!show||!items.length)return null;return <section className="personalized-products"><small>Picked for you</small><h2>Inspired by what you viewed</h2><div>{items.map(item=><a href={productPath(item.product)} key={item.product.id}><span>{item.product.category}</span><strong>{item.product.name}</strong><small>{item.reason}</small><b>{new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(item.product.variants[0]?.price||0)}</b></a>)}</div></section>}
+export function useRecommendations(limit=4){const [items,setItems]=useState<Array<{product:StoreProduct;reason:string}>>([]);useEffect(()=>{let viewedProductIds:string[]=[],categories:string[]=[];try{viewedProductIds=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-products")||"[]");const current=window.location.pathname.match(/^\/product\/(.+)$/)?.[1];if(current&&!viewedProductIds.includes(current)){viewedProductIds=[current,...viewedProductIds];localStorage.setItem("avaruchi-commerce-viewed-products",JSON.stringify(viewedProductIds.slice(0,30)))}categories=JSON.parse(localStorage.getItem("avaruchi-commerce-viewed-categories")||"[]")}catch{/* Recommendations continue without local browsing history. */}commerceApi<typeof items>("/api/v1/storefront/recommendations",{method:"POST",body:JSON.stringify({viewedProductIds,cartProductIds:[],categories,limit})}).then(setItems).catch(()=>undefined)},[limit]);return useMemo(()=>items,[items])}
+
+export function PersonalizedRecommendations() {
+  const items = useRecommendations(4);
+  const { pathname } = useLocation();
+  if (!pathname.startsWith("/product/") || !items.length) return null;
+  const currency = new Intl.NumberFormat("en-IN", {
+    style: "currency", currency: "INR", maximumFractionDigits: 0,
+  });
+  return (
+    <section className="personalized-products">
+      <small>Picked for you</small>
+      <h2>Inspired by what you viewed</h2>
+      <div>
+        {items.map(({ product, reason }, index) => {
+          const { image, imageAlt } = mapProduct(product, index);
+          return (
+            <a href={productPath(product)} key={product.id}>
+              <CatalogImage src={image} alt={imageAlt || product.name} decoding="async" />
+              <span>{product.category}</span>
+              <strong>{product.name}</strong>
+              <small>{reason}</small>
+              <b>{currency.format(product.variants[0]?.price || 0)}</b>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
