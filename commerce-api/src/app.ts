@@ -1,3 +1,4 @@
+import { purgeSelection, type PurgeConfirmation } from "./order-purge.js";
 import { publicContacts } from "./public-contacts.js";
 import { CashfreePaymentProvider, verifyCashfreeSignature } from "./cashfree.js";
 import crypto from "node:crypto";
@@ -38,6 +39,7 @@ import {
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
   archiveSelectionSchema,
+  purgeSelectionSchema,
   archiveStatus,
   type ArchiveStatus,
   bulkOrderArchiveSchema,
@@ -3450,6 +3452,45 @@ export async function createApp(overrides?: {
     };
     return { search, from, until, allOrders, matches };
   }
+
+  async function deletedSelection(query: express.Request["query"], actor: string, confirmation?: PurgeConfirmation) {
+    if (Object.entries(query).some(([key, value]) => !["from", "to", "search"].includes(key) || typeof value !== "string"))
+      throw new AppError(400, "INVALID_FILTER", "Use only search and date filters for deleted orders");
+    const { search, from, until, allOrders, matches } = orderScope(query, "", true);
+    if (persistence) return persistence.purgeArchivedOrders({ search, from, until }, actor, confirmation);
+    const returnIds = new Set([...store.returns.values()].map(item => item.orderId));
+    return purgeSelection(allOrders.filter(matches).map(order => ({
+      id: order.id, status: order.status,
+      hasFulfillment: Boolean(order.shipment) || returnIds.has(order.id),
+      payments: order.payment ? [{
+        status: order.payment.status, externalId: order.payment.externalId,
+        hasRefund: Boolean(order.payment.refunds?.length || order.payment.refundedAmount), verified: false,
+      }] : [],
+    })), confirmation);
+  }
+  const purgeAccess = authorize("orders:read", "orders:delete");
+  app.get("/api/v1/admin/orders/purge-all", auth, purgeAccess, async (req, res) => {
+    const { count, protectedCount, snapshot } = await deletedSelection(req.query, req.principal!.sub);
+    res.setHeader("Cache-Control", "private, no-store");
+    return ok(res, { count, protectedCount, snapshot });
+  });
+  app.post("/api/v1/admin/orders/purge-all", auth, purgeAccess, limiter(10, 60000),
+    validate(purgeSelectionSchema), async (req, res) => {
+      const actor = req.principal!.sub;
+      const { ids, count } = await deletedSelection(req.query, actor, req.body);
+      for (const id of ids) {
+        const order = store.orders.get(id);
+        if (order && !persistence) {
+          store.releaseOrderInventory(order);
+          store.auditLogs.push({ id: crypto.randomUUID(), action: "order.purged", resource: "order",
+            resourceId: id, actor, createdAt: new Date().toISOString() });
+        }
+        archivedOrders.delete(id);
+        store.orders.delete(id);
+      }
+      return ok(res, { count }, "Orders permanently deleted");
+    },
+  );
 
   async function archiveSelection(query: express.Request["query"]) {
     const parsed = archiveStatus.safeParse(query.status);

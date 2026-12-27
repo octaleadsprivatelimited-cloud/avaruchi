@@ -150,6 +150,7 @@ export const archiveSelectionSchema = z.object({
   snapshot: z.string().regex(/^[a-f0-9]{64}$/),
   count: z.number().int().positive(),
 }).strict();
+export const purgeSelectionSchema = archiveSelectionSchema.extend({ confirm: z.literal("DELETE") }).strict();
 export const archiveStatus = z.enum(["CANCELLED", "FAILED", "PAYMENT_PENDING"]).default("CANCELLED");
 export type ArchiveStatus = z.infer<typeof archiveStatus>;
 export const bulkOrderArchiveSchema = z.object({

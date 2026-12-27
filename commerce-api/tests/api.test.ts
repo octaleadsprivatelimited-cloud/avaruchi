@@ -1492,6 +1492,36 @@ describe("commerce API", () => {
       ids.forEach(id => store.orders.delete(id));
     }
   });
+  it("permanently deletes only reviewed archived orders across pages", async () => {
+    const original = [...store.orders.values()].find(o => o.status === "SHIPPED" && o.payment?.status === "CAPTURED")!;
+    const ids = Array.from({ length: 46 }, (_, i) => i === 45 ? "outside-purge-x" : `purge-test-${i}`);
+    ids.forEach((id, i) => store.orders.set(id, {
+      ...original, id, number: id, status: "CANCELLED", shipment: undefined,
+      lines: [], inventoryState: "RELEASED", payment: i === 43 ? original.payment : null,
+    }));
+    const headers = { authorization: `Bearer ${adminToken}` };
+    const path = "/api/v1/admin/orders/purge-all?search=purge-test-";
+    const preview = async () => (await request(path, { headers })).body.data;
+    const remove = ({count, snapshot}: {count: number; snapshot: string}, confirm = "DELETE") =>
+      request(path, { method: "POST", headers, body: JSON.stringify({count, snapshot, confirm}) });
+    try {
+      expect((await request(path)).status).toBe(401);
+      const archive = "/api/v1/admin/orders/archive-all?search=purge-&status=CANCELLED";
+      const batch = (await request(archive, {headers})).body.data;
+      expect((await request(archive, {method:"PATCH", headers, body:JSON.stringify(batch)})).status).toBe(200);
+      const selection = await preview();
+      expect(selection).toMatchObject({count:44, protectedCount:1});
+      expect((await remove(selection, "NO")).status).toBe(400);
+      expect((await request(`/api/v1/admin/orders/${ids[44]}/archive`, {
+        method:"PATCH", headers, body:JSON.stringify({archived:false, status:"CANCELLED"}),
+      })).status).toBe(200);
+      expect((await remove(selection)).status).toBe(409);
+      expect((await remove(await preview())).body.data.count).toBe(43);
+      expect(ids.filter(id => store.orders.has(id))).toEqual(ids.slice(43));
+    } finally {
+      ids.forEach(id => store.orders.delete(id));
+    }
+  });
   it("serves private admin order DTOs and processes cumulative idempotent refunds", async () => {
     const order = [...store.orders.values()].find(
       (candidate) =>

@@ -1,3 +1,4 @@
+import { purgeSelection, type PurgeConfirmation } from "./order-purge.js";
 import type { ArchiveStatus } from "./schemas.js";
 import crypto from "node:crypto";
 import { orderAlertId, orderConfirmationId, queueOrderConfirmation } from "./order-confirmation.js";
@@ -1471,6 +1472,75 @@ export class PrismaPersistence {
         : {}),
     };
     return { where, period };
+  }
+
+  async purgeArchivedOrders(
+    filters: { search?: string; from?: Date; until?: Date },
+    userId: string,
+    confirmation?: PurgeConfirmation,
+  ) {
+    const { where } = this.adminOrderScope({ ...filters, archived: true });
+    const readSelection = async (tx: Prisma.TransactionClient) => {
+      const rows = await tx.order.findMany({
+        where,
+        select: {
+          id: true, status: true,
+          _count: { select: { shipments: true, returns: true } },
+          payments: { select: {
+            status: true, externalId: true, verifiedAt: true, _count: { select: { refunds: true } },
+          } },
+        },
+      });
+      return purgeSelection(rows.map(row => ({
+        id: row.id, status: row.status,
+        hasFulfillment: Boolean(row._count.shipments || row._count.returns),
+        payments: row.payments.map(payment => ({
+          status: payment.status, externalId: payment.externalId,
+          hasRefund: payment._count.refunds > 0, verified: Boolean(payment.verifiedAt),
+        })),
+      })), confirmation);
+    };
+    if (!confirmation) return readSelection(this.db);
+
+    // MySQL serializable reads hold locks on the selection and dependent records through commit.
+    return this.db.$transaction(async tx => {
+      const selection = await readSelection(tx);
+      for (let offset = 0; offset < selection.ids.length; offset += 500) {
+        const batch = selection.ids.slice(offset, offset + 500);
+        const orderId = { in: batch };
+        const reservations = await tx.orderItem.findMany({
+          where: { orderId, order: { status: "PAYMENT_PENDING" } },
+          select: { orderId: true, variantId: true, quantity: true },
+        });
+        for (const item of aggregateInventoryLines(reservations)) {
+          const inventory = await tx.inventory.findUniqueOrThrow({ where: { variantId: item.variantId } });
+          const released = await tx.inventory.updateMany({
+            where: { id: inventory.id, reserved: { gte: item.quantity } },
+            data: { reserved: { decrement: item.quantity }, version: { increment: 1 } },
+          });
+          if (released.count !== 1) throw new AppError(409, "INVENTORY_STATE_CONFLICT",
+            "The unpaid stock reservation could not be released");
+          const references = new Set(reservations.filter(row => row.variantId === item.variantId).map(row => row.orderId));
+          await tx.inventoryMovement.createMany({ data: [...references].map(referenceId => ({
+            inventoryId: inventory.id, quantity: 0, reason: "ORDER_RESERVATION_RELEASED", referenceId,
+          })) });
+        }
+        await tx.notification.deleteMany({ where: { id: { in: batch.flatMap(id => [orderConfirmationId(id), orderAlertId(id)]) } } });
+        await tx.couponUsage.deleteMany({ where: { orderId } });
+        await tx.paymentTransaction.deleteMany({ where: { payment: { orderId } } });
+        await tx.payment.deleteMany({ where: { orderId } });
+        // Order items and history cascade. Refunds, shipments and returns remain protected.
+        const removed = await tx.order.deleteMany({ where: {
+          id: orderId, adminArchived: true, status: { in: ["CANCELLED", "FAILED", "PAYMENT_PENDING"] },
+        } });
+        if (removed.count !== batch.length) throw new AppError(409, "ORDER_SELECTION_CHANGED",
+          "Deleted orders changed. Select them again to review the count.");
+        await tx.auditLog.createMany({ data: batch.map(resourceId => ({
+          userId, resource: "order", resourceId, action: "order.purged",
+        })) });
+      }
+      return selection;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000 });
   }
 
   async archivableOrderIds(filters: { status: ArchiveStatus; search?: string; from?: Date; until?: Date }) {
