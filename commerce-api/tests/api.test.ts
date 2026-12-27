@@ -1451,39 +1451,43 @@ describe("commerce API", () => {
       ids.forEach(id => store.orders.delete(id));
     }
   });
-  it("archives failed orders across pages separately from cancellations and permits restoration", async () => {
+  it.each(["FAILED", "PAYMENT_PENDING"] as const)("archives %s across pages separately and permits restoration", async status => {
+    const otherStatus = status === "FAILED" ? "PAYMENT_PENDING" : "FAILED";
     const original = [...store.orders.values()].find(order => order.status === "SHIPPED")!;
-    const ids = Array.from({ length: 45 }, (_, i) => `failed-selection-${i}`);
+    const ids = Array.from({ length: 46 }, (_, i) => `archive-case-${i}`);
     ids.forEach((id, i) => store.orders.set(id, {
-      ...original, id, number: id, status: i === 44 ? "CANCELLED" : i === 43 ? "PAID" : "FAILED",
+      ...original, id, number: id, status: i === 45 ? otherStatus : i === 44 ? "CANCELLED" : i === 43 ? "PAID" : status,
     }));
     const headers = { authorization: `Bearer ${adminToken}` };
-    const path = "/api/v1/admin/orders/archive-all?search=failed-selection-&status=";
+    const path = "/api/v1/admin/orders/archive-all?search=archive-case-&status=";
     const patch = (url: string, body: unknown) => request(url, {
       method: "PATCH", headers, body: JSON.stringify(body),
     });
-    const preview = async () => (await request(path + "FAILED", { headers })).body.data;
+    const preview = async () => (await request(path + status, { headers })).body.data;
     try {
       const selection = await preview();
       expect(selection.count).toBe(43);
       expect((await request(path + "PAID", { headers })).status).toBe(400);
       expect((await patch(path + "CANCELLED", selection)).status).toBe(409);
-      expect((await patch("/api/v1/admin/orders/archive", { ids: [ids[0], ids[44]], status: "FAILED" })).status).toBe(409);
+      expect((await patch("/api/v1/admin/orders/archive", { ids: [ids[0], ids[44]], status })).status).toBe(409);
       const first = store.orders.get(ids[0]!)!;
-      store.orders.set(first.id, { ...first, status: "PAYMENT_PENDING" });
-      expect((await patch(path + "FAILED", selection)).status).toBe(409);
+      store.orders.set(first.id, { ...first, status: otherStatus });
+      expect((await patch(path + status, selection)).status).toBe(409);
       expect((await preview()).count).toBe(42);
       store.orders.set(first.id, first);
-      expect((await patch(path + "FAILED", selection)).body.data.count).toBe(43);
+      expect((await patch(path + status, selection)).body.data.count).toBe(43);
       expect((await preview()).count).toBe(0);
-      const list = (archived: boolean) => request(`/api/v1/admin/orders?archived=${archived}&search=failed-selection-`, { headers });
+      const list = (archived: boolean) => request(`/api/v1/admin/orders?archived=${archived}&search=archive-case-`, { headers });
       expect((await list(true)).body.data.pagination.total).toBe(43);
-      expect((await list(false)).body.data.pagination.total).toBe(2);
-      expect((await patch(`/api/v1/admin/orders/${first.id}/archive`, { archived: false, status: "FAILED" })).status).toBe(200);
+      expect((await list(false)).body.data.pagination.total).toBe(3);
+      expect((await patch(`/api/v1/admin/orders/${first.id}/archive`, { archived: false, status })).status).toBe(200);
       expect((await preview()).count).toBe(1);
       store.orders.set(ids[1]!, { ...store.orders.get(ids[1]!)!, status: "PAID" });
       expect((await list(true)).body.data.pagination.total).toBe(41);
-      expect((await list(false)).body.data.pagination.total).toBe(4);
+      expect((await list(false)).body.data.pagination.total).toBe(5);
+      store.orders.set(ids[2]!, { ...store.orders.get(ids[2]!)!, status: otherStatus });
+      expect((await list(true)).body.data.pagination.total).toBe(40);
+      expect((await list(false)).body.data.pagination.total).toBe(6);
     } finally {
       ids.forEach(id => store.orders.delete(id));
     }

@@ -966,8 +966,8 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [allPages, setAllPages] = useState<{ count: number; snapshot: string } | null>(null);
   const [confirmBatch, setConfirmBatch] = useState(false);
-  const batchStatus = statusFilter === "FAILED" ? "FAILED" : "CANCELLED";
-  const batchLabel = batchStatus.toLowerCase();
+  const batchStatus = ["FAILED", "PAYMENT_PENDING"].includes(statusFilter) ? statusFilter : "CANCELLED";
+  const batchLabel = orderStatusLabel(batchStatus).toLowerCase();
   const eligibleIds = canUpdate && statusFilter !== "DELETED"
     ? orders.filter(order => order.status === batchStatus).map(order => order.id) : [];
   const selectionDisabled = loading || Boolean(busyAction) || search.trim() !== debouncedSearch;
@@ -1065,7 +1065,7 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   if (to) filters.set("to", to);
   if (debouncedSearch) filters.set("search", debouncedSearch);
   const allPagesUrl = `/api/v1/admin/orders/archive-all?status=${batchStatus}&${filters.toString()}`;
-  const canSelectAll = canUpdate && (["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize || statusFilter === "FAILED" && pagination.total > 0);
+  const canSelectAll = canUpdate && (["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize || ["FAILED", "PAYMENT_PENDING"].includes(statusFilter) && pagination.total > 0);
   const selectAcrossPages = async () => {
     if (selectionDisabled || !canSelectAll) return;
     const sequence = orderRequestSequence.current;
@@ -1110,7 +1110,7 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   };
 
   const changeOrderVisibility = async () => {
-    if (!selectedOrder || !["CANCELLED", "FAILED"].includes(selectedOrder.status) || busyAction || loading) return;
+    if (!selectedOrder || !["CANCELLED", "FAILED", "PAYMENT_PENDING"].includes(selectedOrder.status) || busyAction || loading) return;
     const archived = statusFilter !== "DELETED";
     setBusyAction("archive");
     setActionError("");
@@ -1329,6 +1329,7 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
                     {allPages ? (
                       <span role="status">Move all <b>{allPages.count}</b> {batchLabel} orders {filters.size ? "matching your filters " : ""}across all pages to Deleted orders?</span>
                     ) : <span>Move {checkedIds.length} {batchLabel} {checkedIds.length === 1 ? "order" : "orders"} to Deleted orders?</span>}
+                    {batchStatus === "PAYMENT_PENDING" && <span>Payments can still complete. Paid orders will reappear in Orders.</span>}
                     <button type="button" className="secondary" disabled={selectionDisabled}
                       onClick={() => allPages ? selectBatch([]) : setConfirmBatch(false)}>Cancel</button>
                     <button type="button" className="secondary danger" disabled={selectionDisabled}
@@ -1519,7 +1520,7 @@ function AdminOrderDetail({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const refundable = Math.max(0, Number(order.payment.refundableAmount || 0));
   const manualShipping = order.shipping.selection?.provider === "manual";
-  const nextStatuses = (adminOrderTransitions[order.status] || []).filter(status => !manualShipping || status !== "SHIPPED");
+  const nextStatuses = archived ? [] : (adminOrderTransitions[order.status] || []).filter(status => !manualShipping || status !== "SHIPPED");
   const paymentReference = order.payment.transactionReference;
   const shipment = order.shipping.shipment;
   const shippingSelection = order.shipping.selection;
@@ -1590,10 +1591,11 @@ function AdminOrderDetail({
               {busyAction === "shipment" ? "Saving dispatch…" : manualShipping ? "Record dispatch" : "Create shipment"}
             </button>
           )}
-          {["CANCELLED", "FAILED"].includes(order.status) && onVisibility && (
+          {["CANCELLED", "FAILED", "PAYMENT_PENDING"].includes(order.status) && onVisibility && (
             !archived && confirmDelete ? (
               <div role="group" aria-label="Confirm removal">
                 <p>Remove {order.number} from Orders? You can restore it from Deleted orders.</p>
+                {order.status === "PAYMENT_PENDING" && <p>Payment can still complete. The paid order will reappear in Orders.</p>}
                 <button type="button" className="secondary" disabled={Boolean(busyAction)}
                   onClick={() => setConfirmDelete(false)}>Keep order</button>
                 <button type="button" className="secondary danger" disabled={visibilityBusy || Boolean(busyAction)}
@@ -1609,7 +1611,7 @@ function AdminOrderDetail({
               </button>
             )
           )}
-          {!nextStatuses.length && order.status !== "PACKED" && (!["CANCELLED", "FAILED"].includes(order.status) || !onVisibility) && <small>No manual status action is available.</small>}
+          {!nextStatuses.length && order.status !== "PACKED" && (!["CANCELLED", "FAILED", "PAYMENT_PENDING"].includes(order.status) || !onVisibility) && <small>No manual status action is available.</small>}
         </div>
       </section>
 

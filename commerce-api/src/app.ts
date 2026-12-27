@@ -38,6 +38,8 @@ import {
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
   archiveSelectionSchema,
+  archiveStatus,
+  type ArchiveStatus,
   bulkOrderArchiveSchema,
   orderArchiveSchema,
   orderStatusSchema,
@@ -3394,17 +3396,17 @@ export async function createApp(overrides?: {
       return ok(res, customerSupportDto(ticket), "Reply added", 201);
     },
   );
-  const archivedOrders = new Set<string>();
-  async function setArchived(ids: string[], archived: boolean, actor: string, status: "FAILED" | "CANCELLED") {
+  const archivedOrders = new Map<string, ArchiveStatus>();
+  async function setArchived(ids: string[], archived: boolean, actor: string, status: ArchiveStatus) {
     if (persistence) return persistence.setOrdersArchived(ids, archived, actor, status);
     for (const id of ids) {
       const order = store.orders.get(id);
       if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
-      if (order.status !== status || archivedOrders.has(id) === archived)
+      if (order.status !== status || (archivedOrders.get(id) === status) === archived)
         throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "The order status or selection changed. Refresh the list and try again.");
     }
     for (const id of ids) {
-      if (archived) archivedOrders.add(id);
+      if (archived) archivedOrders.set(id, status);
       else archivedOrders.delete(id);
     }
   }
@@ -3425,7 +3427,7 @@ export async function createApp(overrides?: {
       throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
     const until = end && new Date(end.getTime() + 86400000);
     const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
-      if ((["CANCELLED", "FAILED"].includes(order.status) && archivedOrders.has(order.id)) !== archived) return false;
+      if ((archivedOrders.get(order.id) === order.status) !== archived) return false;
       const placed = new Date(order.createdAt);
       return (!from || placed >= from) && (!until || placed < until);
     });
@@ -3450,9 +3452,10 @@ export async function createApp(overrides?: {
   }
 
   async function archiveSelection(query: express.Request["query"]) {
-    const status = query.status ?? "CANCELLED";
-    if (status !== "CANCELLED" && status !== "FAILED")
-      throw new AppError(400, "INVALID_ORDER_STATUS", "Choose cancelled or failed orders");
+    const parsed = archiveStatus.safeParse(query.status);
+    if (!parsed.success)
+      throw new AppError(400, "INVALID_ORDER_STATUS", "Choose cancelled, failed or payment pending orders");
+    const status = parsed.data;
     const { search, from, until, allOrders, matches } = orderScope(query, status, false);
     const ids = persistence
       ? await persistence.archivableOrderIds({ search, from, until, status })

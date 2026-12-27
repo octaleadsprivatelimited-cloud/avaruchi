@@ -1,3 +1,4 @@
+import type { ArchiveStatus } from "./schemas.js";
 import crypto from "node:crypto";
 import { orderAlertId, orderConfirmationId, queueOrderConfirmation } from "./order-confirmation.js";
 import type { StorefrontConfig } from "./storefront-config.js";
@@ -1387,7 +1388,7 @@ export class PrismaPersistence {
     return stored;
   }
 
-  async setOrdersArchived(ids: string[], archived: boolean, userId: string, status: "FAILED" | "CANCELLED") {
+  async setOrdersArchived(ids: string[], archived: boolean, userId: string, status: ArchiveStatus) {
     await this.db.$transaction(async tx => {
       // Limit SQL parameter counts while keeping all writes in one transaction.
       for (let offset = 0; offset < ids.length; offset += 500) {
@@ -1411,12 +1412,13 @@ export class PrismaPersistence {
     archived?: boolean; search?: string; status?: OrderStatus; from?: Date; until?: Date;
   }) {
     const search = input.search?.trim();
+    const archivable: ArchiveStatus[] = ["CANCELLED", "FAILED", "PAYMENT_PENDING"];
     const period: Prisma.OrderWhereInput = {
       ...(input.from || input.until ? { createdAt: { gte: input.from, lt: input.until } } : {}),
-      // An order that leaves FAILED or CANCELLED must return to the normal workflow.
+      // A paid or active order must always be visible.
       AND: [input.archived
-        ? { adminArchived: true, status: { in: ["CANCELLED", "FAILED"] } }
-        : { OR: [{ adminArchived: false }, { status: { notIn: ["CANCELLED", "FAILED"] } }] }],
+        ? { adminArchived: true, status: { in: archivable } }
+        : { OR: [{ adminArchived: false }, { status: { notIn: archivable } }] }],
     };
     const where: Prisma.OrderWhereInput = {
       ...period,
@@ -1471,7 +1473,7 @@ export class PrismaPersistence {
     return { where, period };
   }
 
-  async archivableOrderIds(filters: { status: "FAILED" | "CANCELLED"; search?: string; from?: Date; until?: Date }) {
+  async archivableOrderIds(filters: { status: ArchiveStatus; search?: string; from?: Date; until?: Date }) {
     const { where } = this.adminOrderScope(filters);
     const rows = await this.db.order.findMany({ where, select: { id: true } });
     return rows.map(row => row.id);
@@ -3233,7 +3235,7 @@ export class PrismaPersistence {
       if (updated.count === 1) {
         const latest = await tx.payment.findFirst({ where: { orderId: payment.orderId }, orderBy: { createdAt: "desc" }, select: { id: true } });
         const changed = latest?.id === payment.id
-          ? await tx.order.updateMany({ where: { id: payment.orderId, status: "PAYMENT_PENDING" }, data: { status: "FAILED" } })
+          ? await tx.order.updateMany({ where: { id: payment.orderId, status: "PAYMENT_PENDING" }, data: { status: "FAILED", adminArchived: false } })
           : { count: 0 };
         if (changed.count === 1) {
           const items = await tx.orderItem.findMany({ where: { orderId: payment.orderId } });
