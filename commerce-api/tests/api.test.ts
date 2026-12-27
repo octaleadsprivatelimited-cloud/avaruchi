@@ -1378,6 +1378,40 @@ describe("commerce API", () => {
       store.orders.delete(cancelled.id);
     }
   });
+  it("archives cancelled orders together or leaves the entire selection untouched", async () => {
+    const source = [...store.orders.values()].find(order => order.status === "SHIPPED")!;
+    const ids = ["bulk-one", "bulk-two"];
+    for (const id of ids) store.orders.set(id, { ...source, id, number: id, status: "CANCELLED" });
+    const headers = { authorization: `Bearer ${adminToken}` };
+    const archive = (selection: string[], token = adminToken) =>
+      request("/api/v1/admin/orders/archive", {
+        method: "PATCH", headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ids: selection }),
+      });
+    const count = async (archived: boolean) => (await request(
+      `/api/v1/admin/orders?search=bulk-&archived=${archived}`, { headers },
+    )).body.data.pagination.total;
+    try {
+      expect((await archive(ids, customerToken)).status).toBe(403);
+      for (const invalid of [[], ["bulk-one", "bulk-one"], Array.from({length:21}, (_, i) => String(i))])
+        expect((await archive(invalid)).status).toBe(400);
+      expect((await archive(["bulk-one", source.id])).status).toBe(409);
+      expect((await archive(["bulk-two", "missing"])).status).toBe(404);
+      expect(await count(false)).toBe(2);
+      expect((await archive(ids)).body.data.count).toBe(2);
+      expect(await count(false)).toBe(0);
+      expect(await count(true)).toBe(2);
+      for (const id of ids) {
+        expect((await request(`/api/v1/admin/orders/${id}/archive`, {
+          method: "PATCH", headers, body: JSON.stringify({ archived: false }),
+        })).status).toBe(200);
+        if (id === ids[0]) expect((await archive(ids)).status).toBe(409);
+      }
+      expect(await count(false)).toBe(2);
+    } finally {
+      for (const id of ids) store.orders.delete(id);
+    }
+  });
   it("serves private admin order DTOs and processes cumulative idempotent refunds", async () => {
     const order = [...store.orders.values()].find(
       (candidate) =>

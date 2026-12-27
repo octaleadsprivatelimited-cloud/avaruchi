@@ -146,6 +146,10 @@ export const integrationSchema = z.object({
 export const integrationDisconnectSchema = z.object({
   confirmation: z.literal("DISCONNECT"),
 });
+export const bulkOrderArchiveSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(36)).min(1).max(20)
+    .refine(ids => new Set(ids).size === ids.length, "Select each order only once"),
+}).strict();
 export const orderArchiveSchema = z.object({ archived: z.boolean() }).strict();
 export const orderStatusSchema = z.object({
   status: z.enum([

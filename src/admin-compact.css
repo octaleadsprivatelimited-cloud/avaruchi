@@ -178,3 +178,24 @@
     & .acquisition-panel {max-height:none;overflow:visible}
   }
 }
+
+/* Keep bulk controls outside the scrolling rows. */
+.admin-order-list-column:has(> .order-batch) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.order-batch {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  padding: 4px 8px; gap: 4px; border-bottom: 1px solid var(--p-line); font-size: 12px;
+}
+.order-batch > span { flex-basis: 100%; }
+.order-batch label, .order-batch-check { display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 36px; }
+.order-batch input, .order-batch-check input { width: 18px; height: 18px; accent-color: #28523d; }
+.order-batch .secondary { min-height: 34px; padding: 4px 8px; font-size: 12px; }
+.order-batch + .admin-order-list {
+  display: grid; grid-template-columns: 38px minmax(0, 1fr); align-content: start;
+}
+.order-batch + .admin-order-list > :is(button, .order-day) { grid-column: 1/-1; }
+.order-batch-check { justify-content: center; border-bottom: 1px solid var(--p-line); }
+.order-batch + .admin-order-list > .order-batch-check + button { grid-column: 2; min-width: 0; padding-left: 6px; }
+.order-batch-check:has(:checked), .order-batch-check:has(:checked) + button.active,
+.admin-order-list > .order-batch-check:has(:checked) + button { background: #e5f2ea; }

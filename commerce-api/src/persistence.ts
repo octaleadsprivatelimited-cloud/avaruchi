@@ -1387,19 +1387,19 @@ export class PrismaPersistence {
     return stored;
   }
 
-  async setOrderArchived(id: string, archived: boolean, userId: string) {
+  async setOrdersArchived(ids: string[], archived: boolean, userId: string) {
     await this.db.$transaction(async tx => {
       const changed = await tx.order.updateMany({
-        where: { id, status: "CANCELLED", adminArchived: !archived },
+        where: { id: { in: ids }, status: "CANCELLED", adminArchived: !archived },
         data: { adminArchived: archived },
       });
-      if (!changed.count) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
+      if (changed.count !== ids.length) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
         "Only cancelled orders can be removed or restored. Refresh the list and try again.");
-      await tx.auditLog.create({ data: {
+      await tx.auditLog.createMany({ data: ids.map(id => ({
         userId, resource: "order", resourceId: id,
         action: archived ? "order.archived" : "order.restored",
         before: { adminArchived: !archived }, after: { adminArchived: archived },
-      } });
+      })) });
     });
   }
 

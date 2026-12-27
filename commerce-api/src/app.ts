@@ -37,6 +37,7 @@ import {
   integrationSchema,
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
+  bulkOrderArchiveSchema,
   orderArchiveSchema,
   orderStatusSchema,
   productMediaOrderSchema,
@@ -3392,6 +3393,30 @@ export async function createApp(overrides?: {
     },
   );
   const archivedOrders = new Set<string>();
+  async function setArchived(ids: string[], archived: boolean, actor: string) {
+    if (persistence) return persistence.setOrdersArchived(ids, archived, actor);
+    for (const id of ids) {
+      const order = store.orders.get(id);
+      if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+      if (order.status !== "CANCELLED" || archivedOrders.has(id) === archived)
+        throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+    }
+    for (const id of ids) {
+      if (archived) archivedOrders.add(id);
+      else archivedOrders.delete(id);
+    }
+  }
+  app.patch(
+    "/api/v1/admin/orders/archive",
+    auth,
+    authorize("orders:update"),
+    validate(bulkOrderArchiveSchema),
+    async (req, res) => {
+      const ids: string[] = req.body.ids;
+      await setArchived(ids, true, req.principal!.sub);
+      return ok(res, { count: ids.length }, "Removed from Orders");
+    },
+  );
   app.patch(
     "/api/v1/admin/orders/:id/archive",
     auth,
@@ -3400,16 +3425,7 @@ export async function createApp(overrides?: {
     async (req, res) => {
       const id = String(req.params.id);
       const archived: boolean = req.body.archived;
-      if (persistence) {
-        await persistence.setOrderArchived(id, archived, req.principal!.sub);
-      } else {
-        const order = store.orders.get(id);
-        if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
-        if (order.status !== "CANCELLED" || archivedOrders.has(id) === archived)
-          throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "Only cancelled orders can be removed or restored. Refresh the list and try again.");
-        if (archived) archivedOrders.add(id);
-        else archivedOrders.delete(id);
-      }
+      await setArchived([id], archived, req.principal!.sub);
       return ok(res, { id, archived }, archived ? "Removed from Orders" : "Order restored");
     },
   );
