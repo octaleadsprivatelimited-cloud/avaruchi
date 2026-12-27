@@ -1387,17 +1387,17 @@ export class PrismaPersistence {
     return stored;
   }
 
-  async setOrdersArchived(ids: string[], archived: boolean, userId: string) {
+  async setOrdersArchived(ids: string[], archived: boolean, userId: string, status: "FAILED" | "CANCELLED") {
     await this.db.$transaction(async tx => {
       // Limit SQL parameter counts while keeping all writes in one transaction.
       for (let offset = 0; offset < ids.length; offset += 500) {
         const batch = ids.slice(offset, offset + 500);
         const changed = await tx.order.updateMany({
-          where: { id: { in: batch }, status: "CANCELLED", adminArchived: !archived },
+          where: { id: { in: batch }, status, adminArchived: !archived },
           data: { adminArchived: archived },
         });
         if (changed.count !== batch.length) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
-          "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+          "The order status or selection changed. Refresh the list and try again.");
         await tx.auditLog.createMany({ data: batch.map(id => ({
           userId, resource: "order", resourceId: id,
           action: archived ? "order.archived" : "order.restored",
@@ -1413,10 +1413,10 @@ export class PrismaPersistence {
     const search = input.search?.trim();
     const period: Prisma.OrderWhereInput = {
       ...(input.from || input.until ? { createdAt: { gte: input.from, lt: input.until } } : {}),
-      // An order that leaves CANCELLED must return to the normal workflow.
+      // An order that leaves FAILED or CANCELLED must return to the normal workflow.
       AND: [input.archived
-        ? { adminArchived: true, status: "CANCELLED" }
-        : { OR: [{ adminArchived: false }, { status: { not: "CANCELLED" } }] }],
+        ? { adminArchived: true, status: { in: ["CANCELLED", "FAILED"] } }
+        : { OR: [{ adminArchived: false }, { status: { notIn: ["CANCELLED", "FAILED"] } }] }],
     };
     const where: Prisma.OrderWhereInput = {
       ...period,
@@ -1471,8 +1471,8 @@ export class PrismaPersistence {
     return { where, period };
   }
 
-  async cancelledOrderIds(filters: { search?: string; from?: Date; until?: Date }) {
-    const { where } = this.adminOrderScope({ ...filters, status: "CANCELLED" });
+  async archivableOrderIds(filters: { status: "FAILED" | "CANCELLED"; search?: string; from?: Date; until?: Date }) {
+    const { where } = this.adminOrderScope(filters);
     const rows = await this.db.order.findMany({ where, select: { id: true } });
     return rows.map(row => row.id);
   }
@@ -2519,7 +2519,7 @@ export class PrismaPersistence {
         );
       const changed = await tx.order.updateMany({
         where: { id: orderId, status: from as OrderStatus },
-        data: { status: to as OrderStatus },
+        data: { status: to as OrderStatus, adminArchived: false },
       });
       if (changed.count !== 1)
         throw new AppError(
@@ -2739,7 +2739,7 @@ export class PrismaPersistence {
             }
             const changed = await tx.order.updateMany({
               where: { id: input.orderId, status: from },
-              data: { status: input.to as OrderStatus },
+              data: { status: input.to as OrderStatus, adminArchived: false },
             });
             if (changed.count !== 1)
               throw new AppError(
@@ -3329,7 +3329,7 @@ export class PrismaPersistence {
         ["PAYMENT_PENDING", "FAILED"].includes(payment.order.status)
       ) {
         const items = await tx.orderItem.findMany({ where: { orderId: payment.orderId } });
-        const changed = await tx.order.updateMany({ where: { id: payment.orderId, status: payment.order.status }, data: { status: "PAID" } });
+        const changed = await tx.order.updateMany({ where: { id: payment.orderId, status: payment.order.status }, data: { status: "PAID", adminArchived: false } });
         if (changed.count !== 1) throw new AppError(409, "STALE_ORDER_STATE", "Order changed during payment verification");
         for (const item of aggregateInventoryLines(items)) {
           if (payment.order.status === "FAILED") {

@@ -146,15 +146,17 @@ export const integrationSchema = z.object({
 export const integrationDisconnectSchema = z.object({
   confirmation: z.literal("DISCONNECT"),
 });
-export const archiveAllCancelledSchema = z.object({
+export const archiveSelectionSchema = z.object({
   snapshot: z.string().regex(/^[a-f0-9]{64}$/),
   count: z.number().int().positive(),
 }).strict();
+const archiveStatus = z.enum(["CANCELLED", "FAILED"]).default("CANCELLED");
 export const bulkOrderArchiveSchema = z.object({
+  status: archiveStatus,
   ids: z.array(z.string().trim().min(1).max(36)).min(1).max(20)
     .refine(ids => new Set(ids).size === ids.length, "Select each order only once"),
 }).strict();
-export const orderArchiveSchema = z.object({ archived: z.boolean() }).strict();
+export const orderArchiveSchema = z.object({ archived: z.boolean(), status: archiveStatus }).strict();
 export const orderStatusSchema = z.object({
   status: z.enum([
     "PENDING",

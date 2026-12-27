@@ -1451,6 +1451,43 @@ describe("commerce API", () => {
       ids.forEach(id => store.orders.delete(id));
     }
   });
+  it("archives failed orders across pages separately from cancellations and permits restoration", async () => {
+    const original = [...store.orders.values()].find(order => order.status === "SHIPPED")!;
+    const ids = Array.from({ length: 45 }, (_, i) => `failed-selection-${i}`);
+    ids.forEach((id, i) => store.orders.set(id, {
+      ...original, id, number: id, status: i === 44 ? "CANCELLED" : i === 43 ? "PAID" : "FAILED",
+    }));
+    const headers = { authorization: `Bearer ${adminToken}` };
+    const path = "/api/v1/admin/orders/archive-all?search=failed-selection-&status=";
+    const patch = (url: string, body: unknown) => request(url, {
+      method: "PATCH", headers, body: JSON.stringify(body),
+    });
+    const preview = async () => (await request(path + "FAILED", { headers })).body.data;
+    try {
+      const selection = await preview();
+      expect(selection.count).toBe(43);
+      expect((await request(path + "PAID", { headers })).status).toBe(400);
+      expect((await patch(path + "CANCELLED", selection)).status).toBe(409);
+      expect((await patch("/api/v1/admin/orders/archive", { ids: [ids[0], ids[44]], status: "FAILED" })).status).toBe(409);
+      const first = store.orders.get(ids[0]!)!;
+      store.orders.set(first.id, { ...first, status: "PAYMENT_PENDING" });
+      expect((await patch(path + "FAILED", selection)).status).toBe(409);
+      expect((await preview()).count).toBe(42);
+      store.orders.set(first.id, first);
+      expect((await patch(path + "FAILED", selection)).body.data.count).toBe(43);
+      expect((await preview()).count).toBe(0);
+      const list = (archived: boolean) => request(`/api/v1/admin/orders?archived=${archived}&search=failed-selection-`, { headers });
+      expect((await list(true)).body.data.pagination.total).toBe(43);
+      expect((await list(false)).body.data.pagination.total).toBe(2);
+      expect((await patch(`/api/v1/admin/orders/${first.id}/archive`, { archived: false, status: "FAILED" })).status).toBe(200);
+      expect((await preview()).count).toBe(1);
+      store.orders.set(ids[1]!, { ...store.orders.get(ids[1]!)!, status: "PAID" });
+      expect((await list(true)).body.data.pagination.total).toBe(41);
+      expect((await list(false)).body.data.pagination.total).toBe(4);
+    } finally {
+      ids.forEach(id => store.orders.delete(id));
+    }
+  });
   it("serves private admin order DTOs and processes cumulative idempotent refunds", async () => {
     const order = [...store.orders.values()].find(
       (candidate) =>

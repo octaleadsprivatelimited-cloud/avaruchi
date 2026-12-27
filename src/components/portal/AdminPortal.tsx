@@ -966,8 +966,10 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [allPages, setAllPages] = useState<{ count: number; snapshot: string } | null>(null);
   const [confirmBatch, setConfirmBatch] = useState(false);
+  const batchStatus = statusFilter === "FAILED" ? "FAILED" : "CANCELLED";
+  const batchLabel = batchStatus.toLowerCase();
   const eligibleIds = canUpdate && statusFilter !== "DELETED"
-    ? orders.filter(order => order.status === "CANCELLED").map(order => order.id) : [];
+    ? orders.filter(order => order.status === batchStatus).map(order => order.id) : [];
   const selectionDisabled = loading || Boolean(busyAction) || search.trim() !== debouncedSearch;
   const selectBatch = (ids: string[]) => {
     setAllPages(null);
@@ -1062,8 +1064,8 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   if (from) filters.set("from", from);
   if (to) filters.set("to", to);
   if (debouncedSearch) filters.set("search", debouncedSearch);
-  const allPagesUrl = `/api/v1/admin/orders/archive-all?${filters.toString()}`;
-  const canSelectAll = canUpdate && ["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize;
+  const allPagesUrl = `/api/v1/admin/orders/archive-all?status=${batchStatus}&${filters.toString()}`;
+  const canSelectAll = canUpdate && (["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize || statusFilter === "FAILED" && pagination.total > 0);
   const selectAcrossPages = async () => {
     if (selectionDisabled || !canSelectAll) return;
     const sequence = orderRequestSequence.current;
@@ -1072,14 +1074,14 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
       const preview = await commerceApi<{ count: number; snapshot: string }>(allPagesUrl);
       if (sequence !== orderRequestSequence.current) return;
       if (!preview.count) {
-        toast.info("No cancelled orders match these filters.");
+        toast.info(`No ${batchLabel} orders match these filters.`);
         return;
       }
       setCheckedIds(eligibleIds);
       setAllPages(preview);
       setConfirmBatch(true);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not count cancelled orders");
+      toast.error(error instanceof Error ? error.message : "Could not count matching orders");
     } finally {
       setBusyAction("");
     }
@@ -1092,9 +1094,9 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
     setBusyAction("bulk-archive");
     try {
       const { count } = await commerceApi<{ count: number }>(allPages ? allPagesUrl : "/api/v1/admin/orders/archive", {
-        method: "PATCH", body: JSON.stringify(allPages ?? { ids: checkedIds }),
+        method: "PATCH", body: JSON.stringify(allPages ?? { ids: checkedIds, status: batchStatus }),
       });
-      toast.success(`${count} cancelled order${count === 1 ? "" : "s"} moved to Deleted orders`);
+      toast.success(`${count} ${batchLabel} order${count === 1 ? "" : "s"} moved to Deleted orders`);
       if (sequence === orderRequestSequence.current) {
         if (allPages && page !== 1) setPage(1);
         else await loadOrders();
@@ -1108,14 +1110,14 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   };
 
   const changeOrderVisibility = async () => {
-    if (!selectedOrder || selectedOrder.status !== "CANCELLED" || busyAction || loading) return;
+    if (!selectedOrder || !["CANCELLED", "FAILED"].includes(selectedOrder.status) || busyAction || loading) return;
     const archived = statusFilter !== "DELETED";
     setBusyAction("archive");
     setActionError("");
     const sequence = orderRequestSequence.current;
     try {
       await commerceApi(`/api/v1/admin/orders/${selectedOrder.id}/archive`, {
-        method: "PATCH", body: JSON.stringify({ archived }),
+        method: "PATCH", body: JSON.stringify({ archived, status: selectedOrder.status }),
       });
       toast.success(`${selectedOrder.number} ${archived ? "moved to Deleted orders" : "restored to Orders"}`);
       if (sequence === orderRequestSequence.current) await loadOrders();
@@ -1321,12 +1323,12 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
         <div className="admin-order-layout">
           <div className="admin-order-list-column">
             {(eligibleIds.length > 0 || canSelectAll) && (
-              <div className="order-batch" role="group" aria-label="Cancelled order selection">
+              <div className="order-batch" role="group" aria-label={`${batchLabel} order selection`}>
                 {confirmBatch ? (
                   <>
                     {allPages ? (
-                      <span role="status">Move all <b>{allPages.count}</b> cancelled orders {filters.size ? "matching your filters " : ""}across all pages to Deleted orders?</span>
-                    ) : <span>Move {checkedIds.length} cancelled {checkedIds.length === 1 ? "order" : "orders"} to Deleted orders?</span>}
+                      <span role="status">Move all <b>{allPages.count}</b> {batchLabel} orders {filters.size ? "matching your filters " : ""}across all pages to Deleted orders?</span>
+                    ) : <span>Move {checkedIds.length} {batchLabel} {checkedIds.length === 1 ? "order" : "orders"} to Deleted orders?</span>}
                     <button type="button" className="secondary" disabled={selectionDisabled}
                       onClick={() => allPages ? selectBatch([]) : setConfirmBatch(false)}>Cancel</button>
                     <button type="button" className="secondary danger" disabled={selectionDisabled}
@@ -1339,11 +1341,11 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
                         checked={checkedIds.length === eligibleIds.length}
                         ref={node => { if (node) node.indeterminate = checkedIds.length > 0 && checkedIds.length < eligibleIds.length; }}
                         onChange={e => selectBatch(e.target.checked ? eligibleIds : [])} />
-                      All cancelled on page ({eligibleIds.length})
+                      All {batchLabel} on page ({eligibleIds.length})
                     </label>}
                     {canSelectAll && <button type="button" className="secondary" disabled={selectionDisabled}
                       onClick={() => void selectAcrossPages()}>
-                      {busyAction === "preview-all" ? "Counting…" : "Select all cancelled across pages"}
+                      {busyAction === "preview-all" ? "Counting…" : `Select all ${batchLabel} across pages`}
                     </button>}
                     {checkedIds.length > 0 && <button type="button" className="secondary danger"
                       disabled={selectionDisabled} onClick={() => setConfirmBatch(true)}>
@@ -1364,7 +1366,7 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
                   {showDay && <h3 className="order-day">{day}</h3>}
                   {eligibleIds.includes(order.id) && (
                     <label className="order-batch-check">
-                      <input type="checkbox" aria-label={`Select cancelled order ${order.number}`}
+                      <input type="checkbox" aria-label={`Select ${batchLabel} order ${order.number}`}
                         disabled={selectionDisabled || Boolean(allPages)} checked={checkedIds.includes(order.id)}
                         onChange={e => selectBatch(e.target.checked
                           ? [...checkedIds, order.id] : checkedIds.filter(id => id !== order.id))} />
@@ -1588,7 +1590,7 @@ function AdminOrderDetail({
               {busyAction === "shipment" ? "Saving dispatch…" : manualShipping ? "Record dispatch" : "Create shipment"}
             </button>
           )}
-          {order.status === "CANCELLED" && onVisibility && (
+          {["CANCELLED", "FAILED"].includes(order.status) && onVisibility && (
             !archived && confirmDelete ? (
               <div role="group" aria-label="Confirm removal">
                 <p>Remove {order.number} from Orders? You can restore it from Deleted orders.</p>
@@ -1607,7 +1609,7 @@ function AdminOrderDetail({
               </button>
             )
           )}
-          {!nextStatuses.length && order.status !== "PACKED" && (order.status !== "CANCELLED" || !onVisibility) && <small>No manual status action is available.</small>}
+          {!nextStatuses.length && order.status !== "PACKED" && (!["CANCELLED", "FAILED"].includes(order.status) || !onVisibility) && <small>No manual status action is available.</small>}
         </div>
       </section>
 

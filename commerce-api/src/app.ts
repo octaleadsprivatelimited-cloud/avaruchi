@@ -37,7 +37,7 @@ import {
   integrationSchema,
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
-  archiveAllCancelledSchema,
+  archiveSelectionSchema,
   bulkOrderArchiveSchema,
   orderArchiveSchema,
   orderStatusSchema,
@@ -2915,6 +2915,7 @@ export async function createApp(overrides?: {
       if (releasedFailure) {
         await persistence?.transitionOrder(order.id, "FAILED", "PAYMENT_PENDING", undefined, "PAYMENT_RETRY");
         store.transitionOrder(order.id, "PAYMENT_PENDING", undefined, "PAYMENT_RETRY");
+        archivedOrders.delete(order.id);
       }
       const provider = resolvePaymentProvider(req.body.provider),
         missingGatewayOrder = !currentPayment.externalId || currentPayment.externalId.startsWith("unavailable:"),
@@ -3394,13 +3395,13 @@ export async function createApp(overrides?: {
     },
   );
   const archivedOrders = new Set<string>();
-  async function setArchived(ids: string[], archived: boolean, actor: string) {
-    if (persistence) return persistence.setOrdersArchived(ids, archived, actor);
+  async function setArchived(ids: string[], archived: boolean, actor: string, status: "FAILED" | "CANCELLED") {
+    if (persistence) return persistence.setOrdersArchived(ids, archived, actor, status);
     for (const id of ids) {
       const order = store.orders.get(id);
       if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
-      if (order.status !== "CANCELLED" || archivedOrders.has(id) === archived)
-        throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+      if (order.status !== status || archivedOrders.has(id) === archived)
+        throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "The order status or selection changed. Refresh the list and try again.");
     }
     for (const id of ids) {
       if (archived) archivedOrders.add(id);
@@ -3424,7 +3425,7 @@ export async function createApp(overrides?: {
       throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
     const until = end && new Date(end.getTime() + 86400000);
     const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
-      if ((order.status === "CANCELLED" && archivedOrders.has(order.id)) !== archived) return false;
+      if ((["CANCELLED", "FAILED"].includes(order.status) && archivedOrders.has(order.id)) !== archived) return false;
       const placed = new Date(order.createdAt);
       return (!from || placed >= from) && (!until || placed < until);
     });
@@ -3448,29 +3449,32 @@ export async function createApp(overrides?: {
     return { search, from, until, allOrders, matches };
   }
 
-  async function cancelledSelection(query: express.Request["query"]) {
-    const { search, from, until, allOrders, matches } = orderScope(query, "CANCELLED", false);
+  async function archiveSelection(query: express.Request["query"]) {
+    const status = query.status ?? "CANCELLED";
+    if (status !== "CANCELLED" && status !== "FAILED")
+      throw new AppError(400, "INVALID_ORDER_STATUS", "Choose cancelled or failed orders");
+    const { search, from, until, allOrders, matches } = orderScope(query, status, false);
     const ids = persistence
-      ? await persistence.cancelledOrderIds({ search, from, until })
+      ? await persistence.archivableOrderIds({ search, from, until, status })
       : allOrders.filter(matches).map(order => order.id);
     ids.sort();
-    const snapshot = crypto.createHash("sha256").update(JSON.stringify(ids)).digest("hex");
-    return { ids, snapshot };
+    const snapshot = crypto.createHash("sha256").update(JSON.stringify([status, ids])).digest("hex");
+    return { ids, snapshot, status } as const;
   }
   app.get("/api/v1/admin/orders/archive-all", auth, authorize("orders:read", "orders:update"),
     async (req, res) => {
-      const { ids, snapshot } = await cancelledSelection(req.query);
+      const { ids, snapshot } = await archiveSelection(req.query);
       res.setHeader("Cache-Control", "private, no-store");
       return ok(res, { count: ids.length, snapshot });
     },
   );
   app.patch("/api/v1/admin/orders/archive-all", auth, authorize("orders:read", "orders:update"),
-    validate(archiveAllCancelledSchema),
+    validate(archiveSelectionSchema),
     async (req, res) => {
-      const { ids, snapshot } = await cancelledSelection(req.query);
+      const { ids, snapshot, status } = await archiveSelection(req.query);
       if (snapshot !== req.body.snapshot || ids.length !== req.body.count)
-        throw new AppError(409, "ORDER_SELECTION_CHANGED", "The cancelled orders changed. Select them again to review the new count.");
-      await setArchived(ids, true, req.principal!.sub);
+        throw new AppError(409, "ORDER_SELECTION_CHANGED", "The matching orders changed. Select them again to review the new count.");
+      await setArchived(ids, true, req.principal!.sub, status);
       return ok(res, { count: ids.length }, "Removed from Orders");
     },
   );
@@ -3481,7 +3485,7 @@ export async function createApp(overrides?: {
     validate(bulkOrderArchiveSchema),
     async (req, res) => {
       const ids: string[] = req.body.ids;
-      await setArchived(ids, true, req.principal!.sub);
+      await setArchived(ids, true, req.principal!.sub, req.body.status);
       return ok(res, { count: ids.length }, "Removed from Orders");
     },
   );
@@ -3493,7 +3497,7 @@ export async function createApp(overrides?: {
     async (req, res) => {
       const id = String(req.params.id);
       const archived: boolean = req.body.archived;
-      await setArchived([id], archived, req.principal!.sub);
+      await setArchived([id], archived, req.principal!.sub, req.body.status);
       return ok(res, { id, archived }, archived ? "Removed from Orders" : "Order restored");
     },
   );
