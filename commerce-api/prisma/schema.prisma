@@ -352,6 +352,7 @@ model CouponUsage {
 }
 
 model Order {
+  adminArchived   Boolean         @default(false)
   id              String          @id @default(uuid()) @db.Char(36)
   number          String          @unique
   userId          String?         @db.Char(36)

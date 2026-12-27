@@ -37,6 +37,7 @@ import {
   integrationSchema,
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
+  orderArchiveSchema,
   orderStatusSchema,
   productMediaOrderSchema,
   productMediaUpdateSchema,
@@ -3390,6 +3391,28 @@ export async function createApp(overrides?: {
       return ok(res, customerSupportDto(ticket), "Reply added", 201);
     },
   );
+  const archivedOrders = new Set<string>();
+  app.patch(
+    "/api/v1/admin/orders/:id/archive",
+    auth,
+    authorize("orders:update"),
+    validate(orderArchiveSchema),
+    async (req, res) => {
+      const id = String(req.params.id);
+      const archived: boolean = req.body.archived;
+      if (persistence) {
+        await persistence.setOrderArchived(id, archived, req.principal!.sub);
+      } else {
+        const order = store.orders.get(id);
+        if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+        if (order.status !== "CANCELLED" || archivedOrders.has(id) === archived)
+          throw new AppError(409, "ORDER_ARCHIVE_CONFLICT", "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+        if (archived) archivedOrders.add(id);
+        else archivedOrders.delete(id);
+      }
+      return ok(res, { id, archived }, archived ? "Removed from Orders" : "Order restored");
+    },
+  );
   app.get(
     "/api/v1/admin/orders",
     auth,
@@ -3450,7 +3473,9 @@ export async function createApp(overrides?: {
         throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
       const until = end && new Date(end.getTime() + 86400000);
       const oldest = req.query.sort === "oldest";
+      const archived = req.query.archived === "true";
       const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
+        if ((order.status === "CANCELLED" && archivedOrders.has(order.id)) !== archived) return false;
         const placed = new Date(order.createdAt);
         return (!from || placed >= from) && (!until || placed < until);
       });
@@ -3482,6 +3507,7 @@ export async function createApp(overrides?: {
             );
       const persisted = persistence
         ? await persistence.listAdminOrdersPage({
+            archived,
             page,
             pageSize, from, until, oldest,
             search: search || undefined,

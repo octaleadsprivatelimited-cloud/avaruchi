@@ -146,6 +146,7 @@ export const integrationSchema = z.object({
 export const integrationDisconnectSchema = z.object({
   confirmation: z.literal("DISCONNECT"),
 });
+export const orderArchiveSchema = z.object({ archived: z.boolean() }).strict();
 export const orderStatusSchema = z.object({
   status: z.enum([
     "PENDING",

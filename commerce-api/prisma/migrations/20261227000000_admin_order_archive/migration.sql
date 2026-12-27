@@ -1,0 +1,1 @@
+ALTER TABLE `Order` ADD COLUMN `adminArchived` BOOLEAN NOT NULL DEFAULT false;

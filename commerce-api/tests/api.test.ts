@@ -1346,6 +1346,38 @@ describe("commerce API", () => {
     );
     expect(store.auditLogs.length).toBeGreaterThanOrEqual(5);
   });
+  it("removes only cancelled orders from the admin list and restores them without changing order data", async () => {
+    const source = [...store.orders.values()].find(order => order.status === "SHIPPED")!;
+    const cancelled = { ...source, id: "archive-test", number: "ARCHIVE-TEST", status: "CANCELLED" as const };
+    const original = structuredClone(cancelled);
+    store.orders.set(cancelled.id, cancelled);
+    const change = (id: string, archived: boolean, token = adminToken) =>
+      request(`/api/v1/admin/orders/${id}/archive`, {
+        method: "PATCH", body: JSON.stringify({ archived }),
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const list = async (archived: boolean) => (await request(
+      `/api/v1/admin/orders?search=ARCHIVE-TEST&pageSize=1&archived=${archived}`,
+      { headers: { authorization: `Bearer ${adminToken}` } },
+    )).body.data;
+    try {
+      expect((await change(source.id, true)).status).toBe(409);
+      expect((await change(cancelled.id, true, customerToken)).status).toBe(403);
+      const before = await list(false);
+      expect(before.pagination.total).toBe(1);
+      expect((await change(cancelled.id, true)).status).toBe(200);
+      const remaining = await list(false);
+      expect(remaining.pagination.total).toBe(0);
+      expect(remaining.summary.totalOrders).toBe(before.summary.totalOrders - 1);
+      expect((await list(true)).items[0].id).toBe(cancelled.id);
+      expect(store.orders.get(cancelled.id)).toEqual(original);
+      expect((await change(cancelled.id, false)).status).toBe(200);
+      expect((await list(false)).pagination.total).toBe(1);
+      expect((await list(true)).pagination.total).toBe(0);
+    } finally {
+      store.orders.delete(cancelled.id);
+    }
+  });
   it("serves private admin order DTOs and processes cumulative idempotent refunds", async () => {
     const order = [...store.orders.values()].find(
       (candidate) =>

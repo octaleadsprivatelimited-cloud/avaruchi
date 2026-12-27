@@ -1387,7 +1387,24 @@ export class PrismaPersistence {
     return stored;
   }
 
+  async setOrderArchived(id: string, archived: boolean, userId: string) {
+    await this.db.$transaction(async tx => {
+      const changed = await tx.order.updateMany({
+        where: { id, status: "CANCELLED", adminArchived: !archived },
+        data: { adminArchived: archived },
+      });
+      if (!changed.count) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
+        "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+      await tx.auditLog.create({ data: {
+        userId, resource: "order", resourceId: id,
+        action: archived ? "order.archived" : "order.restored",
+        before: { adminArchived: !archived }, after: { adminArchived: archived },
+      } });
+    });
+  }
+
   async listAdminOrdersPage(input: {
+    archived?: boolean;
     page: number;
     pageSize: number;
     search?: string;
@@ -1397,8 +1414,13 @@ export class PrismaPersistence {
     oldest?: boolean;
   }) {
     const search = input.search?.trim();
-    const period: Prisma.OrderWhereInput = input.from || input.until
-      ? { createdAt: { gte: input.from, lt: input.until } } : {};
+    const period: Prisma.OrderWhereInput = {
+      ...(input.from || input.until ? { createdAt: { gte: input.from, lt: input.until } } : {}),
+      // An order that leaves CANCELLED must return to the normal workflow.
+      AND: [input.archived
+        ? { adminArchived: true, status: "CANCELLED" }
+        : { OR: [{ adminArchived: false }, { status: { not: "CANCELLED" } }] }],
+    };
     const direction = input.oldest ? "asc" : "desc";
     const where: Prisma.OrderWhereInput = {
       ...period,

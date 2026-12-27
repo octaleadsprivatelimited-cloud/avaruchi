@@ -683,7 +683,7 @@ export function AdminPortal() {
         ) : active === "Marketing" ? (
           <MarketingWorkspace />
         ) : active === "Orders" ? (
-          <AdminOrdersPanel startPage={startPage} onStartPage={value => {
+          <AdminOrdersPanel canUpdate={can("orders:update")} startPage={startPage} onStartPage={value => {
             try { localStorage.setItem("admin-start-page", value); }
             catch { toast.error("Unable to save this preference in your browser."); return; }
             handleNavigate("Orders");
@@ -923,7 +923,7 @@ function indiaDay(offset = 0) {
   return new Date(Date.now() + 19800000 + offset * 86400000).toISOString().slice(0, 10);
 }
 
-function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onStartPage: (page: string) => void }) {
+function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: boolean; startPage: string; onStartPage: (page: string) => void }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [sort, setSort] = useState("newest");
@@ -977,7 +977,8 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
       if (to) query.set("to", to);
       query.set("sort", sort);
       if (debouncedSearch) query.set("search", debouncedSearch);
-      if (statusFilter !== "ALL") query.set("status", statusFilter);
+      if (statusFilter === "DELETED") query.set("archived", "true");
+      else if (statusFilter !== "ALL") query.set("status", statusFilter);
       const response = await commerceApi<AdminOrdersResponse>(
         `/api/v1/admin/orders?${query.toString()}`,
       );
@@ -1044,6 +1045,27 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
     : 0;
   const visiblePage = Math.max(1, pagination.page || page);
   const visibleTotalPages = Math.max(1, pagination.totalPages || 0);
+
+  const changeOrderVisibility = async () => {
+    if (!selectedOrder || selectedOrder.status !== "CANCELLED" || busyAction || loading) return;
+    const archived = statusFilter !== "DELETED";
+    setBusyAction("archive");
+    setActionError("");
+    const sequence = orderRequestSequence.current;
+    try {
+      await commerceApi(`/api/v1/admin/orders/${selectedOrder.id}/archive`, {
+        method: "PATCH", body: JSON.stringify({ archived }),
+      });
+      toast.success(`${selectedOrder.number} ${archived ? "moved to Deleted orders" : "restored to Orders"}`);
+      if (sequence === orderRequestSequence.current) await loadOrders();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not update the order list";
+      setActionError(message);
+      toast.error(message);
+    } finally {
+      setBusyAction("");
+    }
+  };
 
   const runStatusAction = async (status: string) => {
     if (!selectedOrder) return;
@@ -1224,6 +1246,7 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
           >
             <option value="ALL">All statuses</option>
             {adminOrderFilterStatuses.map((status) => <option key={status} value={status}>{orderStatusLabel(status)}</option>)}
+            <option value="DELETED">Deleted orders</option>
           </select>
         <select aria-label="Order placed" value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
           <option value="newest">Newest first</option><option value="oldest">Oldest first</option>
@@ -1312,6 +1335,9 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
               refundAmount={refundAmount}
               refundReason={refundReason}
               refundConfirmed={refundConfirmed}
+              archived={statusFilter === "DELETED"}
+              onVisibility={canUpdate ? changeOrderVisibility : undefined}
+              visibilityBusy={loading}
               onStatus={runStatusAction}
               onShipment={createShipment}
               onRefundMode={(mode) => changeRefundForm({ mode })}
@@ -1340,6 +1366,9 @@ function AdminOrdersPanel({ startPage, onStartPage }: { startPage: string; onSta
 }
 
 type AdminOrderDetailProps = {
+  archived: boolean;
+  visibilityBusy: boolean;
+  onVisibility?: () => Promise<void>;
   order: AdminOrderDTO;
   busyAction: string;
   actionError: string;
@@ -1359,6 +1388,7 @@ type AdminOrderDetailProps = {
 };
 
 function AdminOrderDetail({
+  archived, visibilityBusy, onVisibility,
   order,
   busyAction,
   actionError,
@@ -1382,6 +1412,7 @@ function AdminOrderDetail({
   const address = orderAddress(order);
   const refunds = orderRefunds(order);
   const refunded = refundedTotal(order);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const refundable = Math.max(0, Number(order.payment.refundableAmount || 0));
   const manualShipping = order.shipping.selection?.provider === "manual";
   const nextStatuses = (adminOrderTransitions[order.status] || []).filter(status => !manualShipping || status !== "SHIPPED");
@@ -1455,7 +1486,26 @@ function AdminOrderDetail({
               {busyAction === "shipment" ? "Saving dispatch…" : manualShipping ? "Record dispatch" : "Create shipment"}
             </button>
           )}
-          {!nextStatuses.length && order.status !== "PACKED" && <small>No manual status action is available.</small>}
+          {order.status === "CANCELLED" && onVisibility && (
+            !archived && confirmDelete ? (
+              <div role="group" aria-label="Confirm removal">
+                <p>Remove {order.number} from Orders? You can restore it from Deleted orders.</p>
+                <button type="button" className="secondary" disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmDelete(false)}>Keep order</button>
+                <button type="button" className="secondary danger" disabled={visibilityBusy || Boolean(busyAction)}
+                  onClick={() => void onVisibility()}>
+                  {busyAction === "archive" ? "Removing…" : "Confirm deletion"}
+                </button>
+              </div>
+            ) : (
+              <button type="button" className={archived ? "secondary" : "secondary danger"}
+                disabled={visibilityBusy || Boolean(busyAction)}
+                onClick={() => archived ? void onVisibility() : setConfirmDelete(true)}>
+                {busyAction === "archive" ? "Updating…" : archived ? "Restore to Orders" : "Delete from Orders"}
+              </button>
+            )
+          )}
+          {!nextStatuses.length && order.status !== "PACKED" && (order.status !== "CANCELLED" || !onVisibility) && <small>No manual status action is available.</small>}
         </div>
       </section>
 
