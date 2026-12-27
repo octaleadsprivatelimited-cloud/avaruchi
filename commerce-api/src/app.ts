@@ -37,6 +37,7 @@ import {
   integrationSchema,
   integrationDisconnectSchema,
   inventoryAdjustmentSchema,
+  archiveAllCancelledSchema,
   bulkOrderArchiveSchema,
   orderArchiveSchema,
   orderStatusSchema,
@@ -3406,6 +3407,73 @@ export async function createApp(overrides?: {
       else archivedOrders.delete(id);
     }
   }
+  function orderScope(query: express.Request["query"], requestedStatus: string, archived: boolean) {
+    const search = String(query.search || "").trim();
+    if (search.length > 120)
+      throw new AppError(400, "INVALID_SEARCH", "Order search cannot exceed 120 characters");
+    const parseDay = (value: unknown) => {
+      if (value === undefined) return undefined;
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)
+        || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)
+        throw new AppError(400, "INVALID_DATE", "Use a valid order date");
+      return new Date(value + "T00:00:00+05:30");
+    };
+    const from = parseDay(query.from);
+    const end = parseDay(query.to);
+    if (from && end && from > end)
+      throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
+    const until = end && new Date(end.getTime() + 86400000);
+    const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
+      if ((order.status === "CANCELLED" && archivedOrders.has(order.id)) !== archived) return false;
+      const placed = new Date(order.createdAt);
+      return (!from || placed >= from) && (!until || placed < until);
+    });
+    const matches = (order: (typeof allOrders)[number]) => {
+      if (requestedStatus && order.status !== requestedStatus) return false;
+      if (!search) return true;
+      const query = search.toLowerCase();
+      const customer = order.userId ? store.users.get(order.userId) : undefined;
+      const contact = order.invoiceSnapshot?.contact;
+      return [
+        order.number,
+        customer?.name,
+        customer?.email,
+        customer?.mobile,
+        contact?.name,
+        contact?.email,
+        contact?.phone,
+        ...order.lines.flatMap((line) => [line.name, line.sku]),
+      ].some((value) => String(value || "").toLowerCase().includes(query));
+    };
+    return { search, from, until, allOrders, matches };
+  }
+
+  async function cancelledSelection(query: express.Request["query"]) {
+    const { search, from, until, allOrders, matches } = orderScope(query, "CANCELLED", false);
+    const ids = persistence
+      ? await persistence.cancelledOrderIds({ search, from, until })
+      : allOrders.filter(matches).map(order => order.id);
+    ids.sort();
+    const snapshot = crypto.createHash("sha256").update(JSON.stringify(ids)).digest("hex");
+    return { ids, snapshot };
+  }
+  app.get("/api/v1/admin/orders/archive-all", auth, authorize("orders:read", "orders:update"),
+    async (req, res) => {
+      const { ids, snapshot } = await cancelledSelection(req.query);
+      res.setHeader("Cache-Control", "private, no-store");
+      return ok(res, { count: ids.length, snapshot });
+    },
+  );
+  app.patch("/api/v1/admin/orders/archive-all", auth, authorize("orders:read", "orders:update"),
+    validate(archiveAllCancelledSchema),
+    async (req, res) => {
+      const { ids, snapshot } = await cancelledSelection(req.query);
+      if (snapshot !== req.body.snapshot || ids.length !== req.body.count)
+        throw new AppError(409, "ORDER_SELECTION_CHANGED", "The cancelled orders changed. Select them again to review the new count.");
+      await setArchived(ids, true, req.principal!.sub);
+      return ok(res, { count: ids.length }, "Removed from Orders");
+    },
+  );
   app.patch(
     "/api/v1/admin/orders/archive",
     auth,
@@ -3451,9 +3519,6 @@ export async function createApp(overrides?: {
       };
       const page = parsePositiveInteger(req.query.page, 1, 1_000, "page");
       const pageSize = parsePositiveInteger(req.query.pageSize, 20, 100, "pageSize");
-      const search = String(req.query.search || "").trim();
-      if (search.length > 120)
-        throw new AppError(400, "INVALID_SEARCH", "Order search cannot exceed 120 characters");
       const requestedStatus = String(req.query.status || "").trim().toUpperCase();
       const allowedStatuses = new Set([
         "PENDING",
@@ -3476,42 +3541,9 @@ export async function createApp(overrides?: {
       if (requestedStatus && !allowedStatuses.has(requestedStatus))
         throw new AppError(400, "INVALID_ORDER_STATUS", "Unknown order status filter");
 
-      const parseDay = (value: unknown) => {
-        if (value === undefined) return undefined;
-        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)
-          || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)
-          throw new AppError(400, "INVALID_DATE", "Use a valid order date");
-        return new Date(value + "T00:00:00+05:30");
-      };
-      const from = parseDay(req.query.from);
-      const end = parseDay(req.query.to);
-      if (from && end && from > end)
-        throw new AppError(400, "INVALID_DATE", "Start date must precede or equal end date");
-      const until = end && new Date(end.getTime() + 86400000);
-      const oldest = req.query.sort === "oldest";
       const archived = req.query.archived === "true";
-      const allOrders = persistence ? [] : [...store.orders.values()].filter(order => {
-        if ((order.status === "CANCELLED" && archivedOrders.has(order.id)) !== archived) return false;
-        const placed = new Date(order.createdAt);
-        return (!from || placed >= from) && (!until || placed < until);
-      });
-      const matches = (order: (typeof allOrders)[number]) => {
-        if (requestedStatus && order.status !== requestedStatus) return false;
-        if (!search) return true;
-        const query = search.toLowerCase();
-        const customer = order.userId ? store.users.get(order.userId) : undefined;
-        const contact = order.invoiceSnapshot?.contact;
-        return [
-          order.number,
-          customer?.name,
-          customer?.email,
-          customer?.mobile,
-          contact?.name,
-          contact?.email,
-          contact?.phone,
-          ...order.lines.flatMap((line) => [line.name, line.sku]),
-        ].some((value) => String(value || "").toLowerCase().includes(query));
-      };
+      const oldest = req.query.sort === "oldest";
+      const { allOrders, matches, search, from, until } = orderScope(req.query, requestedStatus, archived);
       const memoryFiltered = persistence
         ? []
         : allOrders

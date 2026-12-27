@@ -1389,29 +1389,26 @@ export class PrismaPersistence {
 
   async setOrdersArchived(ids: string[], archived: boolean, userId: string) {
     await this.db.$transaction(async tx => {
-      const changed = await tx.order.updateMany({
-        where: { id: { in: ids }, status: "CANCELLED", adminArchived: !archived },
-        data: { adminArchived: archived },
-      });
-      if (changed.count !== ids.length) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
-        "Only cancelled orders can be removed or restored. Refresh the list and try again.");
-      await tx.auditLog.createMany({ data: ids.map(id => ({
-        userId, resource: "order", resourceId: id,
-        action: archived ? "order.archived" : "order.restored",
-        before: { adminArchived: !archived }, after: { adminArchived: archived },
-      })) });
-    });
+      // Limit SQL parameter counts while keeping all writes in one transaction.
+      for (let offset = 0; offset < ids.length; offset += 500) {
+        const batch = ids.slice(offset, offset + 500);
+        const changed = await tx.order.updateMany({
+          where: { id: { in: batch }, status: "CANCELLED", adminArchived: !archived },
+          data: { adminArchived: archived },
+        });
+        if (changed.count !== batch.length) throw new AppError(409, "ORDER_ARCHIVE_CONFLICT",
+          "Only cancelled orders can be removed or restored. Refresh the list and try again.");
+        await tx.auditLog.createMany({ data: batch.map(id => ({
+          userId, resource: "order", resourceId: id,
+          action: archived ? "order.archived" : "order.restored",
+          before: { adminArchived: !archived }, after: { adminArchived: archived },
+        })) });
+      }
+    }, { timeout: 30000 });
   }
 
-  async listAdminOrdersPage(input: {
-    archived?: boolean;
-    page: number;
-    pageSize: number;
-    search?: string;
-    status?: OrderStatus;
-    from?: Date;
-    until?: Date;
-    oldest?: boolean;
+  private adminOrderScope(input: {
+    archived?: boolean; search?: string; status?: OrderStatus; from?: Date; until?: Date;
   }) {
     const search = input.search?.trim();
     const period: Prisma.OrderWhereInput = {
@@ -1421,7 +1418,6 @@ export class PrismaPersistence {
         ? { adminArchived: true, status: "CANCELLED" }
         : { OR: [{ adminArchived: false }, { status: { not: "CANCELLED" } }] }],
     };
-    const direction = input.oldest ? "asc" : "desc";
     const where: Prisma.OrderWhereInput = {
       ...period,
       ...(input.status ? { status: input.status } : {}),
@@ -1472,6 +1468,27 @@ export class PrismaPersistence {
           }
         : {}),
     };
+    return { where, period };
+  }
+
+  async cancelledOrderIds(filters: { search?: string; from?: Date; until?: Date }) {
+    const { where } = this.adminOrderScope({ ...filters, status: "CANCELLED" });
+    const rows = await this.db.order.findMany({ where, select: { id: true } });
+    return rows.map(row => row.id);
+  }
+
+  async listAdminOrdersPage(input: {
+    archived?: boolean;
+    page: number;
+    pageSize: number;
+    search?: string;
+    status?: OrderStatus;
+    from?: Date;
+    until?: Date;
+    oldest?: boolean;
+  }) {
+    const { where, period } = this.adminOrderScope(input);
+    const direction = input.oldest ? "asc" : "desc";
     const terminalStatuses: OrderStatus[] = ["CANCELLED", "FAILED", "REFUNDED", "DELIVERED", "RETURNED"];
     const [orders, filteredTotal, totalOrders, activeCount, readyToShip, orderValue] =
       await this.db.$transaction([

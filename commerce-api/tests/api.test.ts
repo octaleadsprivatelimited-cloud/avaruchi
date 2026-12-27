@@ -1412,6 +1412,45 @@ describe("commerce API", () => {
       for (const id of ids) store.orders.delete(id);
     }
   });
+  it("archives all matching cancelled orders across pages and rejects a changed selection", async () => {
+    const original = [...store.orders.values()].find(order => order.status === "SHIPPED")!;
+    const ids = Array.from({ length: 47 }, (_, i) => `across-${i}`);
+    ids.forEach((id, i) => store.orders.set(id, {
+      ...original, id, number: i === 46 ? "OTHER" : id,
+      createdAt: i === 45 ? "2025-01-01T00:00:00Z" : "2026-01-01T00:00:00Z",
+      status: i === 44 ? "SHIPPED" : "CANCELLED",
+    }));
+    const headers = { authorization: `Bearer ${adminToken}` };
+    const path = "/api/v1/admin/orders/archive-all?search=across-&from=2026-01-01&to=2026-01-01";
+    const preview = async () => (await request(path, { headers })).body.data;
+    const commit = (body: unknown, token = adminToken) => request(path, {
+      method: "PATCH", body: JSON.stringify(body), headers: { authorization: `Bearer ${token}` },
+    });
+    try {
+      const selection = await preview();
+      expect(selection.count).toBe(44);
+      expect((await commit(selection, customerToken)).status).toBe(403);
+      expect((await commit({})).status).toBe(400);
+      const first = store.orders.get(ids[0]!)!;
+      const replacement = store.orders.get(ids[44]!)!;
+      store.orders.set(first.id, { ...first, status: "SHIPPED" });
+      store.orders.set(replacement.id, { ...replacement, status: "CANCELLED" });
+      expect((await commit(selection)).status).toBe(409);
+      expect((await preview()).count).toBe(44);
+      store.orders.set(first.id, first);
+      store.orders.set(replacement.id, replacement);
+      expect((await commit(selection)).body.data.count).toBe(44);
+      expect((await preview()).count).toBe(0);
+      expect((await commit(selection)).status).toBe(409);
+      const list = await request("/api/v1/admin/orders?search=across-&archived=true&page=3&pageSize=20", { headers });
+      expect(list.body.data.items).toHaveLength(4);
+      expect(list.body.data.pagination.total).toBe(44);
+      const remaining = await request("/api/v1/admin/orders?search=across-", { headers });
+      expect(remaining.body.data.pagination.total).toBe(2);
+    } finally {
+      ids.forEach(id => store.orders.delete(id));
+    }
+  });
   it("serves private admin order DTOs and processes cumulative idempotent refunds", async () => {
     const order = [...store.orders.values()].find(
       (candidate) =>

@@ -964,11 +964,13 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   const [refundKey, setRefundKey] = useState(newOperationKey);
   const orderRequestSequence = useRef(0);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [allPages, setAllPages] = useState<{ count: number; snapshot: string } | null>(null);
   const [confirmBatch, setConfirmBatch] = useState(false);
   const eligibleIds = canUpdate && statusFilter !== "DELETED"
     ? orders.filter(order => order.status === "CANCELLED").map(order => order.id) : [];
   const selectionDisabled = loading || Boolean(busyAction) || search.trim() !== debouncedSearch;
   const selectBatch = (ids: string[]) => {
+    setAllPages(null);
     setCheckedIds(ids);
     setConfirmBatch(false);
   };
@@ -1056,19 +1058,49 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
   const visiblePage = Math.max(1, pagination.page || page);
   const visibleTotalPages = Math.max(1, pagination.totalPages || 0);
 
+  const filters = new URLSearchParams();
+  if (from) filters.set("from", from);
+  if (to) filters.set("to", to);
+  if (debouncedSearch) filters.set("search", debouncedSearch);
+  const allPagesUrl = `/api/v1/admin/orders/archive-all?${filters.toString()}`;
+  const canSelectAll = canUpdate && ["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize;
+  const selectAcrossPages = async () => {
+    if (selectionDisabled || !canSelectAll) return;
+    const sequence = orderRequestSequence.current;
+    setBusyAction("preview-all");
+    try {
+      const preview = await commerceApi<{ count: number; snapshot: string }>(allPagesUrl);
+      if (sequence !== orderRequestSequence.current) return;
+      if (!preview.count) {
+        toast.info("No cancelled orders match these filters.");
+        return;
+      }
+      setCheckedIds(eligibleIds);
+      setAllPages(preview);
+      setConfirmBatch(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not count cancelled orders");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
   const deleteBatch = async () => {
-    if (!confirmBatch || selectionDisabled || !checkedIds.length ||
-        !checkedIds.every(id => eligibleIds.includes(id))) return;
+    if (!confirmBatch || selectionDisabled) return;
+    if (allPages ? !canSelectAll : !checkedIds.length || !checkedIds.every(id => eligibleIds.includes(id))) return;
     const sequence = orderRequestSequence.current;
     setBusyAction("bulk-archive");
     try {
-      await commerceApi("/api/v1/admin/orders/archive", {
-        method: "PATCH", body: JSON.stringify({ ids: checkedIds }),
+      const { count } = await commerceApi<{ count: number }>(allPages ? allPagesUrl : "/api/v1/admin/orders/archive", {
+        method: "PATCH", body: JSON.stringify(allPages ?? { ids: checkedIds }),
       });
-      toast.success(`${checkedIds.length} cancelled order${checkedIds.length === 1 ? "" : "s"} moved to Deleted orders`);
-      if (sequence === orderRequestSequence.current) await loadOrders();
+      toast.success(`${count} cancelled order${count === 1 ? "" : "s"} moved to Deleted orders`);
+      if (sequence === orderRequestSequence.current) {
+        if (allPages && page !== 1) setPage(1);
+        else await loadOrders();
+      }
     } catch (error) {
-      setConfirmBatch(false);
+      if (sequence === orderRequestSequence.current) selectBatch([]);
       toast.error(error instanceof Error ? error.message : "Could not remove the selected orders");
     } finally {
       setBusyAction("");
@@ -1288,25 +1320,31 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
 
         <div className="admin-order-layout">
           <div className="admin-order-list-column">
-            {eligibleIds.length > 0 && (
-              <div className="order-batch" role="group" aria-label="Cancelled orders on this page">
+            {(eligibleIds.length > 0 || canSelectAll) && (
+              <div className="order-batch" role="group" aria-label="Cancelled order selection">
                 {confirmBatch ? (
                   <>
-                    <span>Move {checkedIds.length} cancelled {checkedIds.length === 1 ? "order" : "orders"} to Deleted orders?</span>
+                    {allPages ? (
+                      <span role="status">Move all <b>{allPages.count}</b> cancelled orders {filters.size ? "matching your filters " : ""}across all pages to Deleted orders?</span>
+                    ) : <span>Move {checkedIds.length} cancelled {checkedIds.length === 1 ? "order" : "orders"} to Deleted orders?</span>}
                     <button type="button" className="secondary" disabled={selectionDisabled}
-                      onClick={() => setConfirmBatch(false)}>Cancel</button>
+                      onClick={() => allPages ? selectBatch([]) : setConfirmBatch(false)}>Cancel</button>
                     <button type="button" className="secondary danger" disabled={selectionDisabled}
                       onClick={() => void deleteBatch()}>{busyAction === "bulk-archive" ? "Deleting…" : "Confirm deletion"}</button>
                   </>
                 ) : (
                   <>
-                    <label>
+                    {eligibleIds.length > 0 && <label>
                       <input type="checkbox" disabled={selectionDisabled}
                         checked={checkedIds.length === eligibleIds.length}
                         ref={node => { if (node) node.indeterminate = checkedIds.length > 0 && checkedIds.length < eligibleIds.length; }}
                         onChange={e => selectBatch(e.target.checked ? eligibleIds : [])} />
                       All cancelled on page ({eligibleIds.length})
-                    </label>
+                    </label>}
+                    {canSelectAll && <button type="button" className="secondary" disabled={selectionDisabled}
+                      onClick={() => void selectAcrossPages()}>
+                      {busyAction === "preview-all" ? "Counting…" : "Select all cancelled across pages"}
+                    </button>}
                     {checkedIds.length > 0 && <button type="button" className="secondary danger"
                       disabled={selectionDisabled} onClick={() => setConfirmBatch(true)}>
                       Delete selected ({checkedIds.length})
@@ -1327,7 +1365,7 @@ function AdminOrdersPanel({ canUpdate, startPage, onStartPage }: { canUpdate: bo
                   {eligibleIds.includes(order.id) && (
                     <label className="order-batch-check">
                       <input type="checkbox" aria-label={`Select cancelled order ${order.number}`}
-                        disabled={selectionDisabled} checked={checkedIds.includes(order.id)}
+                        disabled={selectionDisabled || Boolean(allPages)} checked={checkedIds.includes(order.id)}
                         onChange={e => selectBatch(e.target.checked
                           ? [...checkedIds, order.id] : checkedIds.filter(id => id !== order.id))} />
                     </label>

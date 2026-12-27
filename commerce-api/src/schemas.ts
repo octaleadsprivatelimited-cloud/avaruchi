@@ -146,6 +146,10 @@ export const integrationSchema = z.object({
 export const integrationDisconnectSchema = z.object({
   confirmation: z.literal("DISCONNECT"),
 });
+export const archiveAllCancelledSchema = z.object({
+  snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+  count: z.number().int().positive(),
+}).strict();
 export const bulkOrderArchiveSchema = z.object({
   ids: z.array(z.string().trim().min(1).max(36)).min(1).max(20)
     .refine(ids => new Set(ids).size === ids.length, "Select each order only once"),
