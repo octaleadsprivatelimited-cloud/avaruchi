@@ -1516,7 +1516,22 @@ describe("commerce API", () => {
         method:"PATCH", headers, body:JSON.stringify({archived:false, status:"CANCELLED"}),
       })).status).toBe(200);
       expect((await remove(selection)).status).toBe(409);
-      expect((await remove(await preview())).body.data.count).toBe(43);
+      const selected = (...indices: number[]) => path + indices.map(i => `&id=${ids[i]}`).join("");
+      expect((await request(selected(0, 0), {headers})).status).toBe(400);
+      expect((await request(selected(0, 44), {headers})).status).toBe(409);
+      expect((await request(path + "&id=", {headers})).status).toBe(400);
+      for (const group of [[0], [1, 2, 43]]) {
+        const url = selected(...group);
+        const {count, snapshot, protectedCount, eligibleIds} = (await request(url, {headers})).body.data;
+        expect(eligibleIds).toEqual(group.filter(i => i !== 43).map(i => ids[i]));
+        expect(protectedCount).toBe(group.length - eligibleIds.length);
+        const options = {method: "POST", headers, body: JSON.stringify({count, snapshot, confirm: "DELETE"})};
+        expect((await request(path, options)).status).toBe(409);
+        expect((await request(url, options)).body.data.count).toBe(eligibleIds.length);
+        expect((await request(url, options)).status).toBe(409);
+      }
+      expect(ids.filter(id => store.orders.has(id))).toEqual(ids.slice(3));
+      expect((await remove(await preview())).body.data.count).toBe(40);
       expect(ids.filter(id => store.orders.has(id))).toEqual(ids.slice(43));
     } finally {
       ids.forEach(id => store.orders.delete(id));

@@ -3454,25 +3454,33 @@ export async function createApp(overrides?: {
   }
 
   async function deletedSelection(query: express.Request["query"], actor: string, confirmation?: PurgeConfirmation) {
-    if (Object.entries(query).some(([key, value]) => !["from", "to", "search"].includes(key) || typeof value !== "string"))
-      throw new AppError(400, "INVALID_FILTER", "Use only search and date filters for deleted orders");
+    if (Object.entries(query).some(([key, value]) => key !== "id" && (!["from", "to", "search"].includes(key) || typeof value !== "string")))
+      throw new AppError(400, "INVALID_FILTER", "Use only order IDs, search and date filters for deleted orders");
+    let selectedIds: string[] | undefined;
+    if (query.id !== undefined) {
+      const ids = Array.isArray(query.id) ? query.id : [query.id];
+      if (!ids.length || ids.length > 20 || new Set(ids).size !== ids.length ||
+          !ids.every((id): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,36}$/.test(id)))
+        throw new AppError(400, "INVALID_ORDER_IDS", "Select 1 to 20 distinct deleted orders");
+      selectedIds = ids;
+    }
     const { search, from, until, allOrders, matches } = orderScope(query, "", true);
-    if (persistence) return persistence.purgeArchivedOrders({ search, from, until }, actor, confirmation);
+    if (persistence) return persistence.purgeArchivedOrders({ search, from, until, selectedIds }, actor, confirmation);
     const returnIds = new Set([...store.returns.values()].map(item => item.orderId));
-    return purgeSelection(allOrders.filter(matches).map(order => ({
+    return purgeSelection(allOrders.filter(order => (!selectedIds || selectedIds.includes(order.id)) && matches(order)).map(order => ({
       id: order.id, status: order.status,
       hasFulfillment: Boolean(order.shipment) || returnIds.has(order.id),
       payments: order.payment ? [{
         status: order.payment.status, externalId: order.payment.externalId,
         hasRefund: Boolean(order.payment.refunds?.length || order.payment.refundedAmount), verified: false,
       }] : [],
-    })), confirmation);
+    })), confirmation, selectedIds);
   }
   const purgeAccess = authorize("orders:read", "orders:delete");
   app.get("/api/v1/admin/orders/purge-all", auth, purgeAccess, async (req, res) => {
-    const { count, protectedCount, snapshot } = await deletedSelection(req.query, req.principal!.sub);
+    const { count, protectedCount, snapshot, ids } = await deletedSelection(req.query, req.principal!.sub);
     res.setHeader("Cache-Control", "private, no-store");
-    return ok(res, { count, protectedCount, snapshot });
+    return ok(res, { count, protectedCount, snapshot, ...(req.query.id !== undefined ? { eligibleIds: ids } : {}) });
   });
   app.post("/api/v1/admin/orders/purge-all", auth, purgeAccess, limiter(10, 60000),
     validate(purgeSelectionSchema), async (req, res) => {

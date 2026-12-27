@@ -964,14 +964,14 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
   const [refundKey, setRefundKey] = useState(newOperationKey);
   const orderRequestSequence = useRef(0);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
-  type Selection = { count: number; snapshot: string; protectedCount?: number };
-  const [allPages, setAllPages] = useState<(Selection & { url: string }) | null>(null);
+  type Selection = { count: number; snapshot: string; protectedCount?: number; eligibleIds?: string[] };
+  const [allPages, setAllPages] = useState<(Selection & { url: string; selectedOnly: boolean }) | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const purge = statusFilter === "DELETED";
   const [confirmBatch, setConfirmBatch] = useState(false);
   const batchStatus = ["FAILED", "PAYMENT_PENDING"].includes(statusFilter) ? statusFilter : "CANCELLED";
   const batchLabel = purge ? "deleted" : orderStatusLabel(batchStatus).toLowerCase();
-  const eligibleIds = canUpdate && statusFilter !== "DELETED"
+  const eligibleIds = purge ? (canPurge ? orders.map(order => order.id) : []) : canUpdate
     ? orders.filter(order => order.status === batchStatus).map(order => order.id) : [];
   const selectionDisabled = loading || Boolean(busyAction) || search.trim() !== debouncedSearch;
   const selectBatch = (ids: string[]) => {
@@ -1069,20 +1069,28 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
   if (debouncedSearch) filters.set("search", debouncedSearch);
   const allPagesUrl = purge ? `/api/v1/admin/orders/purge-all?${filters.toString()}` : `/api/v1/admin/orders/archive-all?status=${batchStatus}&${filters.toString()}`;
   const canSelectAll = purge ? canPurge && pagination.total > 0 : canUpdate && (["ALL", "CANCELLED"].includes(statusFilter) && pagination.total > adminOrdersPageSize || ["FAILED", "PAYMENT_PENDING"].includes(statusFilter) && pagination.total > 0);
-  const selectAcrossPages = async () => {
+  const selectedParams = new URLSearchParams(filters);
+  checkedIds.forEach(id => selectedParams.append("id", id));
+  const selectedUrl = `/api/v1/admin/orders/purge-all?${selectedParams.toString()}`;
+  const previewBatch = async (selectedOnly = false) => {
+    if (selectedOnly && (!purge || !checkedIds.length || !checkedIds.every(id => eligibleIds.includes(id)))) return;
+    const url = selectedOnly ? selectedUrl : allPagesUrl;
     if (selectionDisabled || !canSelectAll) return;
     const sequence = orderRequestSequence.current;
     setBusyAction("preview-all");
     try {
-      const preview = await commerceApi<Selection>(allPagesUrl);
+      const preview = await commerceApi<Selection>(url);
       if (sequence !== orderRequestSequence.current) return;
       if (!preview.count) {
         toast.info(preview.protectedCount ? "All matching orders have protected payment or fulfillment records." : `No ${batchLabel} orders match these filters.`);
         return;
       }
-      setCheckedIds(eligibleIds);
+      if (selectedOnly && (preview.eligibleIds?.length !== preview.count || !preview.eligibleIds.every(id => checkedIds.includes(id)))) {
+        throw new Error("Selection changed. Refresh and select orders again.");
+      }
+      if (!selectedOnly) setCheckedIds(eligibleIds);
       setAcknowledged(false);
-      setAllPages({ ...preview, url: allPagesUrl });
+      setAllPages({ ...preview, url, selectedOnly });
       setConfirmBatch(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not count matching orders");
@@ -1092,13 +1100,13 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
   };
 
   const deleteBatch = async () => {
-    if (!confirmBatch || selectionDisabled || (allPages && allPages.url !== allPagesUrl)) return;
+    if (!confirmBatch || selectionDisabled || (allPages && allPages.url !== (allPages.selectedOnly ? selectedUrl : allPagesUrl))) return;
     if (purge && (!allPages || !acknowledged)) return;
     if (allPages ? !canSelectAll : !checkedIds.length || !checkedIds.every(id => eligibleIds.includes(id))) return;
     const sequence = orderRequestSequence.current;
     setBusyAction("bulk-archive");
     try {
-      const { count } = await commerceApi<{ count: number }>(allPages ? allPagesUrl : "/api/v1/admin/orders/archive", {
+      const { count } = await commerceApi<{ count: number }>(allPages ? allPages.url : "/api/v1/admin/orders/archive", {
         method: purge ? "POST" : "PATCH",
         body: JSON.stringify(allPages
           ? { count: allPages.count, snapshot: allPages.snapshot, ...(purge ? { confirm: "DELETE" } : {}) }
@@ -1106,7 +1114,7 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
       });
       toast.success(purge ? `Permanently deleted ${count} order${count === 1 ? "" : "s"}` : `${count} ${batchLabel} order${count === 1 ? "" : "s"} moved to Deleted orders`);
       if (sequence === orderRequestSequence.current) {
-        if (allPages && page !== 1) setPage(1);
+        if (allPages && !allPages.selectedOnly && page !== 1) setPage(1);
         else await loadOrders();
       }
     } catch (error) {
@@ -1336,7 +1344,10 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
                   <>
                     {purge && allPages ? (
                       <>
-                        <span role="alert">Permanently delete <b>{allPages.count}</b> {allPages.count === 1 ? "order" : "orders"} {filters.size ? "matching your filters " : ""}across all pages?</span>
+                        <span role="alert">Permanently delete <b>{allPages.count}</b> {allPages.count === 1 ? "order" : "orders"} {allPages.selectedOnly ? "from your selection" : filters.size ? "matching your filters across all pages" : "across all pages"}?</span>
+                        {allPages.selectedOnly && <span style={{ maxHeight: "4em", overflowY: "auto", overflowWrap: "anywhere" }}>
+                          {orders.filter(order => allPages.eligibleIds?.includes(order.id)).map(order => order.number).join(", ")}
+                        </span>}
                         {!!allPages.protectedCount && <span>Excluded {allPages.protectedCount} with protected payment or fulfillment records.</span>}
                         <label><input type="checkbox" checked={acknowledged} disabled={selectionDisabled}
                           onChange={event => setAcknowledged(event.target.checked)} />I understand this cannot be undone.</label>
@@ -1360,12 +1371,12 @@ function AdminOrdersPanel({ canPurge, canUpdate, startPage, onStartPage }: { can
                       All {batchLabel} on page ({eligibleIds.length})
                     </label>}
                     {canSelectAll && <button type="button" className="secondary" disabled={selectionDisabled}
-                      onClick={() => void selectAcrossPages()}>
+                      onClick={() => void previewBatch()}>
                       {busyAction === "preview-all" ? "Counting…" : purge ? "Select all deleted orders across pages" : `Select all ${batchLabel} across pages`}
                     </button>}
                     {checkedIds.length > 0 && <button type="button" className="secondary danger"
-                      disabled={selectionDisabled} onClick={() => setConfirmBatch(true)}>
-                      Delete selected ({checkedIds.length})
+                      disabled={selectionDisabled} onClick={() => purge ? void previewBatch(true) : setConfirmBatch(true)}>
+                      {purge ? "Permanently delete selected" : "Delete selected"} ({checkedIds.length})
                     </button>}
                   </>
                 )}

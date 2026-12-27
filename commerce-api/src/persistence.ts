@@ -1475,11 +1475,12 @@ export class PrismaPersistence {
   }
 
   async purgeArchivedOrders(
-    filters: { search?: string; from?: Date; until?: Date },
+    filters: { search?: string; from?: Date; until?: Date; selectedIds?: string[] },
     userId: string,
     confirmation?: PurgeConfirmation,
   ) {
     const { where } = this.adminOrderScope({ ...filters, archived: true });
+    if (filters.selectedIds) where.id = { in: filters.selectedIds };
     const readSelection = async (tx: Prisma.TransactionClient) => {
       const rows = await tx.order.findMany({
         where,
@@ -1498,7 +1499,7 @@ export class PrismaPersistence {
           status: payment.status, externalId: payment.externalId,
           hasRefund: payment._count.refunds > 0, verified: Boolean(payment.verifiedAt),
         })),
-      })), confirmation);
+      })), confirmation, filters.selectedIds);
     };
     if (!confirmation) return readSelection(this.db);
 
